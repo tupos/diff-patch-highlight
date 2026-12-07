@@ -1,0 +1,214 @@
+diff --git a/src/serialize.c b/src/serialize.c
+--- a/src/serialize.c
++++ b/src/serialize.c
+@@ -1,204 +1,205 @@
+ #include <stdbool.h>
+ #include <stddef.h>
+ #include <stdint.h>
+ #include <stdio.h>
+ #include <string.h>
+ 
+-#define MAX_FIELDS 16
++#define MAX_FIELDS 32
+ #define BUFFER_SIZE 256
+ #define APPEND_LITERAL(writer, literal) \
+     append_text((writer), (literal), sizeof(literal) - 1)
+ 
+ typedef enum {
+     VALUE_TEXT,
+     VALUE_NUMBER,
+     VALUE_BOOLEAN,
+     VALUE_NULL,
+ } value_kind;
+ 
+ typedef struct {
+     const char *key;
+     value_kind kind;
+     const char *text;
+     int64_t number;
+     bool boolean;
+ } field;
+ 
+ typedef struct {
+     char *buffer;
+     size_t capacity;
+     size_t used;
+     bool failed;
+ } writer;
+ 
+ /*
+  * Serialization writes into a caller-owned buffer.
+- * BUFFER_POLICY: a full buffer records failure without writing partial tokens.
++ * BUFFER_POLICY: an exhausted buffer records failure without writing partial tokens.
+  * The terminating zero byte is reserved by every append operation.
+  */
+ static bool append_text(writer *output, const char *text, size_t length)
+ {
+     if (output->failed || length >= output->capacity - output->used) {
+         output->failed = true;
+         return false;
+     }
+     memcpy(output->buffer + output->used, text, length);
+     output->used += length;
+     output->buffer[output->used] = '\0';
+     return true;
+ }
+ 
+ static bool append_character(writer *output, char character)
+ {
+     return append_text(output, &character, 1);
+ }
+ 
+ static bool append_quoted(writer *output, const char *text)
+ {
+     if (!append_character(output, '"')) {
+         return false;
+     }
+     for (const unsigned char *cursor = (const unsigned char *)text;
+          *cursor != 0;
+          ++cursor) {
+         switch (*cursor) {
+         case '"':
+         case '\\':
+             if (!append_character(output, '\\')) {
+                 return false;
+             }
+             break;
+         case '\n':
+             if (!APPEND_LITERAL(output, "\\n")) {
+                 return false;
+             }
+             continue;
+         default:
+             break;
+         }
+         if (!append_character(output, (char)*cursor)) {
+             return false;
+         }
+     }
+     return append_character(output, '"');
+ }
+ 
+ static bool append_number(writer *output, int64_t number)
+ {
+-    char temporary[32];
++    char temporary[64];
+     int length = snprintf(temporary, sizeof(temporary), "%lld", (long long)number);
+     if (length < 0 || (size_t)length >= sizeof(temporary)) {
+         output->failed = true;
+         return false;
+     }
+     return append_text(output, temporary, (size_t)length);
+ }
+ 
+ static bool append_value(writer *output, const field *value)
+ {
+     switch (value->kind) {
+     case VALUE_TEXT:
+         return append_quoted(output, value->text);
+     case VALUE_NUMBER:
+         return append_number(output, value->number);
+     case VALUE_BOOLEAN:
+         return value->boolean ? APPEND_LITERAL(output, "true")
+                               : APPEND_LITERAL(output, "false");
+     case VALUE_NULL:
+         return APPEND_LITERAL(output, "null");
+     }
++    output->failed = true;
+     return false;
+ }
+ 
+ bool serialize_fields(char *buffer, size_t capacity, const field *fields, size_t count)
+ {
+     if (capacity == 0 || count > MAX_FIELDS) {
+         return false;
+     }
+     writer output = {buffer, capacity, 0, false};
+     if (!append_character(&output, '{')) {
+         return false;
+     }
+     for (size_t index = 0; index < count; ++index) {
+         if (index != 0 && !APPEND_LITERAL(&output, ", ")) {
+             return false;
+         }
+         if (!append_quoted(&output, fields[index].key)
+             || !APPEND_LITERAL(&output, ": ")
+             || !append_value(&output, &fields[index])) {
+             return false;
+         }
+     }
+     return append_character(&output, '}');
+ }
+ 
+ const char *serialization_help(void)
+ {
+-    return "SERIALIZER_HELP: serialize a list of named values.\n"
++    return "SERIALIZER_HELP: serialize a bounded list of named values.\n"
+            "Strings are escaped and numbers are written in decimal.\n"
+            "A failure leaves the caller responsible for discarding the buffer.";
+ }
+ 
+ bool serialize_array(char *buffer, size_t capacity, const field *values, size_t count)
+ {
+     if (capacity == 0 || count > MAX_FIELDS) {
+         return false;
+     }
+     writer output = {buffer, capacity, 0, false};
+     if (!append_character(&output, '[')) {
+         return false;
+     }
+     for (size_t index = 0; index < count; ++index) {
+         if (index != 0 && !APPEND_LITERAL(&output, ", ")) {
+             return false;
+         }
+         if (!append_value(&output, &values[index])) {
+             return false;
+         }
+     }
+     return append_character(&output, ']');
+ }
+ 
+ bool serialize_status(char *buffer, size_t capacity, bool ready, int64_t pending)
+ {
+     field fields[] = {
+         {"ready", VALUE_BOOLEAN, NULL, 0, ready},
+         {"pending", VALUE_NUMBER, NULL, pending, false},
+-        {"message", VALUE_TEXT, "status available", 0, false},
++        {"message", VALUE_TEXT, "status ready", 0, false},
+     };
+     return serialize_fields(buffer, capacity, fields, sizeof(fields) / sizeof(fields[0]));
+ }
+ 
+ bool serialize_error(char *buffer, size_t capacity, const char *message)
+ {
+     field fields[] = {
+         {"ready", VALUE_BOOLEAN, NULL, 0, false},
+         {"message", VALUE_TEXT, message, 0, false},
+     };
+     return serialize_fields(buffer, capacity, fields, sizeof(fields) / sizeof(fields[0]));
+ }
+ 
+ /*
+  * Conversion helpers keep callers independent of the wire representation.
+  * A missing value has a stable null representation, rather than a quoted string.
+  */
+ field text_field(const char *key, const char *value)
+ {
+     field result = {key, VALUE_TEXT, value, 0, false};
+     if (value == NULL) {
+         result.kind = VALUE_NULL;
+     }
+     return result;
+ }
+ 
+ field number_field(const char *key, int64_t value)
+ {
+     field result = {key, VALUE_NUMBER, NULL, value, false};
+     return result;
+ }
+ 
+ field boolean_field(const char *key, bool value)
+ {
+     field result = {key, VALUE_BOOLEAN, NULL, 0, value};
+     return result;
+ }

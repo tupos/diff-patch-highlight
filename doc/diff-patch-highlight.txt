@@ -1,0 +1,138 @@
+*diff-patch-highlight.txt*  Source syntax colors inside unified patch files
+
+INTRODUCTION                                         *diff-patch-highlight*
+
+The plugin highlights code inside unified diff hunks using each file's language,
+with addition/deletion backgrounds and stronger backgrounds for changed words.
+It never changes the patch text. Literal + and - markers stay visible and are
+included in normal yanks, clipboard copies, and saved files.
+
+Neovim uses Tree-sitter when the language parser and highlight queries are already
+installed. Vim, and Neovim without those parsers, use ordinary syntax files.
+Before/after versions of each hunk are parsed separately in memory or disposable
+scratch buffers. External tools and access to the original source are unnecessary.
+
+INSTALLATION                                         *diff-patch-highlight-install*
+
+Inside vim-plug's plugin block in .vimrc, use: >
+    Plug 'tupos/diff-patch-highligh'
+<
+Run :PlugInstall and restart the editor. Files detected as filetype=diff are
+highlighted automatically. For a buffer with no detected filetype: >
+    :setfiletype diff
+<
+Visible hunks are prepared first. Scrolling prepares new hunks and reuses already
+cached ones. Syntax is represented by ranges; UTF-8 byte offsets are only used
+as editor coordinates, not as a color entry for each byte.
+
+COMMANDS                                             *:DiffPatchHighlight*
+
+:DiffPatchHighlight
+    Enable or refresh the visible hunks in the current diff buffer.
+
+                                                     *:DiffPatchHighlight!*
+:DiffPatchHighlight!
+    Explicitly prepare the entire buffer. This can take longer for a large patch.
+
+:DiffPatchHighlight {filetype}
+    Override language detection for this buffer. Useful for a patch fragment
+    without file headers, for example: >
+        :DiffPatchHighlight rust
+<
+    The filetype override also works with the full-buffer form: >
+        :DiffPatchHighlight! rust
+<
+
+                                                     *:DiffPatchHighlightDisable*
+:DiffPatchHighlightDisable
+    Disable highlighting for this buffer in all its windows and restore normal
+    diff syntax. Use :DiffPatchHighlight to enable it again.
+
+KEYBINDINGS                                          *diff-patch-highlight-keybindings*
+
+The plugin does not assign keys automatically. Add Normal-mode mappings to your
+.vimrc after setting your leader key, for example: >
+    nnoremap <silent> <leader>ph :DiffPatchHighlight<CR>
+    nnoremap <silent> <leader>pd :DiffPatchHighlightDisable<CR>
+    nnoremap <silent> <leader>pr :DiffPatchHighlight rust<CR>
+    nnoremap <silent> <leader>pH :DiffPatchHighlight!<CR>
+<
+The first mapping enables or refreshes highlighting, the second disables it, and
+the third forces Rust syntax for a fragment without file headers, and the fourth
+prepares the full buffer. Replace these
+keys or the filetype to suit your setup. If mapleader is unset, the default leader
+is a backslash: the first mapping is then \ph. See |mapleader| and |nnoremap|.
+
+For mappings available only in diff buffers, use a FileType autocmd instead: >
+    augroup diff_patch_highlight_keys
+        autocmd!
+        autocmd FileType diff
+                    \ nnoremap <buffer> <silent> <leader>ph :DiffPatchHighlight<CR>
+        autocmd FileType diff
+                    \ nnoremap <buffer> <silent> <leader>pd :DiffPatchHighlightDisable<CR>
+    augroup END
+<
+Both styles work in Vim and Neovim. Choose one to avoid defining the same keys
+twice.
+
+SETTINGS                                             *g:diff_patch_highlight_treesitter*
+
+g:diff_patch_highlight_treesitter
+    Defaults to 1. Set to 0 to use Vim syntax in Neovim too: >
+        let g:diff_patch_highlight_treesitter = 0
+<
+                                                     *g:diff_patch_highlight_filetypes*
+g:diff_patch_highlight_filetypes
+    Dictionary overriding language detection by extension or exact basename.
+    Common programming languages are recognized by default. For example: >
+        let g:diff_patch_highlight_filetypes = {'h': 'c', 'BUILD': 'python'}
+<
+                                                     *b:diff_patch_highlight_backends*
+b:diff_patch_highlight_backends
+    Reports which backend was used for each recognized filetype. Inspect it with: >
+        :echo b:diff_patch_highlight_backends
+<
+    Values are treesitter, vim, or plain. Plain means no syntax file was found.
+
+COLORS                                               *diff-patch-highlight-colors*
+
+DiffPatchAdded          Linked to DiffAdd by default.
+DiffPatchRemoved        Linked to DiffDelete by default.
+DiffPatchAddedText      Stronger green background for changed words.
+DiffPatchRemovedText    Stronger red background for changed words.
+
+Only the background is taken from these groups. Source foregrounds and styles
+remain intact. Set custom colors in a ColorScheme autocmd, for example: >
+    augroup my_patch_colors
+        autocmd!
+        autocmd ColorScheme * highlight DiffPatchAddedText guibg=#acf2bd ctermbg=157
+    augroup END
+<
+Match priorities are negative, so ordinary search highlighting takes precedence.
+Other plugins' window matches are preserved.
+
+LIMITATIONS                                          *diff-patch-highlight-limits*
+
+Hunks are source fragments. A fragment starting inside a multiline string or
+comment may lack enough context for accurate syntax highlighting. Separate hunks
+do not share syntax state, since the source between them is not available.
+
+Changed lines are paired in order within each contiguous replacement block.
+Word highlights are a reading aid, not a claim of exact semantic correspondence.
+Very long lines use a bounded common-prefix/suffix comparison to limit cost.
+
+Binary patches, combined merge diffs, and text outside unified hunks keep ordinary
+diff syntax. Unified hunks with unknown languages still get diff backgrounds.
+
+PERFORMANCE                                          *diff-patch-highlight-profile*
+
+To profile a saved patch in the running editor, including configuration hooks
+and actual redraws, use: >
+    :runtime tests/profile_open.vim
+<
+The script refuses unsaved changes, reopens the patch, and reports the timing and
+paths to a JSON report and detailed function profile. It does not write the patch
+or your editor configuration. The test folder also contains run_benchmark.sh for
+full-buffer headless measurements and profile_ui.py for virtual-UI measurements.
+
+vim:tw=80:ts=4:ft=help:norl:

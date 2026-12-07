@@ -1,0 +1,123 @@
+diff --git a/src/worker.rs b/src/worker.rs
+new file mode 100644
+--- /dev/null
++++ b/src/worker.rs
+@@ -0,0 +1,118 @@
++use std::collections::VecDeque;
++use std::time::{Duration, Instant};
++
++#[derive(Clone, Debug)]
++pub struct Message {
++    pub id: u64,
++    pub payload: String,
++    pub attempts: usize,
++}
++
++/*
++ * Delivery policy is shared by foreground and background workers.
++ * RETRY_WINDOW describes the time between successive attempts.
++ * A failed delivery stays queued until the retry budget is exhausted.
++ */
++const RETRY_WINDOW: Duration = Duration::from_secs(2);
++const MAX_ATTEMPTS: usize = 3;
++
++pub struct Worker {
++    pending: VecDeque<Message>,
++    last_delivery: Option<Instant>,
++    delivered: usize,
++}
++
++impl Worker {
++    pub fn new() -> Self {
++        Self {
++            pending: VecDeque::new(),
++            last_delivery: None,
++            delivered: 0,
++        }
++    }
++
++    pub fn enqueue(&mut self, id: u64, payload: String) {
++        self.pending.push_back(Message {
++            id,
++            payload,
++            attempts: 0,
++        });
++    }
++
++    pub fn pending_count(&self) -> usize {
++        self.pending.len()
++    }
++
++    pub fn delivered_count(&self) -> usize {
++        self.delivered
++    }
++
++    pub fn ready(&self, now: Instant) -> bool {
++        match self.last_delivery {
++            Some(previous) => now.duration_since(previous) >= RETRY_WINDOW,
++            None => true,
++        }
++    }
++
++    pub fn deliver_next(&mut self, now: Instant) -> Result<bool, String> {
++        if !self.ready(now) {
++            return Ok(false);
++        }
++        let Some(mut message) = self.pending.pop_front() else {
++            return Ok(false);
++        };
++        message.attempts += 1;
++        match send_message(&message) {
++            Ok(()) => {
++                self.delivered += 1;
++                self.last_delivery = Some(now);
++                Ok(true)
++            }
++            Err(error) if message.attempts < MAX_ATTEMPTS => {
++                self.pending.push_back(message);
++                Err(error)
++            }
++            Err(error) => Err(format!("delivery exhausted: {error}")),
++        }
++    }
++}
++
++fn send_message(message: &Message) -> Result<(), String> {
++    let wire_payload = encode_payload(&message.payload);
++    if wire_payload.is_empty() {
++        return Err("empty payload".to_owned());
++    }
++    Ok(())
++}
++
++fn encode_payload(payload: &str) -> String {
++    payload.trim().replace('\n', " ")
++}
++
++pub fn pending_query() -> &'static str {
++    r#"
++SELECT id, payload, attempts
++FROM pending_messages
++WHERE attempts < 3
++ORDER BY id
++"#
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_new_worker_has_no_messages() {
++        let worker = Worker::new();
++        assert_eq!(worker.pending_count(), 0);
++        assert_eq!(worker.delivered_count(), 0);
++    }
++
++    #[test]
++    fn enqueue_retains_the_original_payload() {
++        let mut worker = Worker::new();
++        worker.enqueue(1, "café receipt".to_owned());
++        assert_eq!(worker.pending_count(), 1);
++    }
++}
