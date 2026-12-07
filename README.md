@@ -138,3 +138,7 @@ lifecycle, range representation, and responsibilities of each plugin file.
 Patch hunks contain incomplete source code, so syntax highlighting is best effort,
 especially when a hunk begins inside a multiline string or comment. Combined merge
 diffs and binary patches retain ordinary diff highlighting.
+
+## License
+
+MIT. See [LICENSE](LICENSE) for the full terms.

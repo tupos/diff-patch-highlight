@@ -156,30 +156,56 @@ text keeps its normal color without an extra foreground highlight.
 
 ### Installing highlights
 
-Highlights belong to windows. Each window installs matches for its selected
-hunks, grouping positions by style and batching at most eight positions per
-match. Whole-line backgrounds have lower priority than syntax/word ranges.
-Both priorities are below ordinary search highlighting.
+You can show the same patch in two splits, with one at the beginning and the
+other near the end. The splits share the patch text and remembered highlighting
+results, but each displays colors for the hunks visible in its own window.
 
-Cleanup filters out the plugin's owned match IDs and restores the surviving
-matches with their IDs and options. It also restores the previous conceal
-setting. The patch buffer and registers are not edited by this process.
+The plugin uses Vim's **matchaddpos()** function to apply colors. A match is an
+instruction to use one highlight style at specified places in a window. Each
+place identifies a line and, for part of a line, its columns. Places needing
+the same style are sent together, in groups of up to eight per match.
 
-## State and invalidation
+The colors are layered so they do not cover one another incorrectly:
 
-| Scope | State |
+1. Added and removed lines have their background color.
+2. Code keeps its syntax colors, and changed words get their stronger background.
+3. Search results are highlighted above both, so a searched word remains visible.
+
+The plugin remembers which match instructions it added to each window. When you
+scroll to different hunks or disable the plugin, it removes those instructions
+and leaves other plugins' highlighting instructions unchanged.
+
+Vim's **conceallevel** option can hide characters in displayed text. The plugin
+sets it to zero while showing the patch, so + and - stay visible. When you disable
+highlighting or leave the patch buffer, it restores the previous setting. These
+operations change the display, not the patch text or the copy/paste registers.
+
+## Remembering results between updates
+
+The plugin keeps different information with the file, with each window, and
+across the plugin as a whole:
+
+| Where information is kept | What is remembered |
 | --- | --- |
-| Buffer | Hunk index, prepared hunk results, language override, and enabled state. |
-| Window | Selected hunks, installed match IDs, cache generation, and previous conceal setting. |
-| Script | Shared highlight styles, colorscheme epoch, and a guard against reentrant updates during scratch-window work. |
+| With the patch buffer | Where the hunks begin and end, their computed highlighting, any manually selected language, and whether the plugin is enabled. Every split showing this buffer can reuse these results. |
+| With each window | Which hunks it shows, which highlight instructions the plugin added there, and the previous conceallevel setting. |
+| Shared by the plugin | Color and text-style definitions that can be reused across files, and a flag indicating that an update is already running. |
 
-Buffer edits invalidate the index and hunk results through changedtick. Explicit
-refreshes reset the buffer cache. Colorscheme changes invalidate shared styles
-and prepared results. A generation counter ensures windows replace stale matches
-even when an explicit refresh leaves the patch text unchanged.
+Editing the patch makes its remembered hunk locations and colors out of date,
+so they are calculated again. The refresh command also discards those results.
+Changing the colorscheme rebuilds the style definitions and the visible hunks'
+highlighting using the new colors.
 
-Prepared hunk caches hold final positions grouped by style. Source syntax and
-changed-word ranges are intermediate data used while preparing those positions.
+Computed results have a version number. Each window remembers which version it
+is displaying. When a refresh produces a new version, the window replaces its
+old highlighting even if the patch text itself has not changed.
+
+Creating a temporary code window can trigger more window events. The update
+flag prevents those events from starting another update while the first one is
+still running.
+
+The saved hunk result is a list of places to highlight, grouped by their style.
+Temporary syntax and changed-word ranges are used to build that list.
 
 ## Documentation and development files
 
@@ -204,7 +230,10 @@ of a multiline comment or string. Word pairing is a reading aid rather than a
 semantic correspondence between statements. Binary patches and combined merge
 diffs retain ordinary diff highlighting.
 
-The initial index visits all patch lines, and selected hunks are prepared in full.
-These define the remaining size-dependent work for very large patches. The
-benchmark and profiling instructions in the README allow it to be measured
-without adding timing results or implementation history to this document.
+The plugin first reads the whole patch to find its file headers and @@ blocks.
+A longer patch makes that first step take more work. It then calculates colors
+for each visible hunk as a whole; a hunk containing thousands of lines can take
+more work even when only a few of its lines are on screen.
+
+The README contains benchmark and profiling commands for measuring that work
+with your own patches and editor configuration.
