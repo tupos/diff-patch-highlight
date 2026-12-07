@@ -15,7 +15,7 @@ scratch buffers. External tools and access to the original source are unnecessar
 INSTALLATION                                         *diff-patch-highlight-install*
 
 Inside vim-plug's plugin block in .vimrc, use: >
-    Plug 'tupos/diff-patch-highligh'
+    Plug 'tupos/diff-patch-highlight'
 <
 Run :PlugInstall and restart the editor. Buffers with filetype=diff or filetype=git
 are highlighted automatically. This includes Fugitive commit views opened from
@@ -142,6 +142,14 @@ Binary patches, combined merge diffs, and text outside unified hunks keep ordina
 diff syntax. Unified hunks with unknown languages still get diff backgrounds.
 
 PERFORMANCE                                          *diff-patch-highlight-profile*
+
+Run headless benchmarks in a shell from the plugin repository's root directory
+(the directory containing README.md). For the default fixture or a saved Git
+history, respectively: >
+    bash tests/run_benchmark.sh
+    bash tests/run_benchmark.sh /path/to/history.git nvim git
+<
+Replace example paths with the paths on your machine.
 
 To profile a saved patch in the running editor, including configuration hooks
 and actual redraws, use: >

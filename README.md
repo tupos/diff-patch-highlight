@@ -15,7 +15,7 @@ the fallback. No external tools are required.
 
 To install with vim-plug, add this inside your existing plugin block:
 
-    Plug 'tupos/diff-patch-highligh'
+    Plug 'tupos/diff-patch-highlight'
 
 Run **:PlugInstall**, then restart the editor.
 
@@ -73,18 +73,21 @@ To show the hunk's filename with **<leader>pf**, only in diff and Git buffers:
 
 ## Tests and examples
 
+Run the shell examples from the plugin repository's root directory, which
+contains this README. Replace example paths with the paths on your machine.
+
 Run the integration tests in all available editors:
 
-    bash diff-patch-highlight/tests/run_tests.sh
+    bash tests/run_tests.sh
 
 Or choose one editor:
 
-    bash diff-patch-highlight/tests/run_tests.sh nvim
+    bash tests/run_tests.sh nvim
 
 To include tests using your installed Fugitive plugin:
 
     PATCH_HIGHLIGHT_FUGITIVE_RTP=/path/to/vim-fugitive \
-        bash diff-patch-highlight/tests/run_tests.sh
+        bash tests/run_tests.sh
 
 These create a temporary Git repository with two Rust commits and exercise
 **:G log** followed by Enter, **:G log -p**, and Fugitive's source navigation.
@@ -103,12 +106,12 @@ them.
 
 ## Benchmarks and profiling
 
-Run a benchmark against the added Rust example, or select your own patch and
-editor:
+From the same repository root, run a benchmark against the added Rust example,
+or select your own patch and editor:
 
-    bash diff-patch-highlight/tests/run_benchmark.sh
-    bash diff-patch-highlight/tests/run_benchmark.sh /path/to/change.patch nvim
-    bash diff-patch-highlight/tests/run_benchmark.sh /path/to/change.patch vim
+    bash tests/run_benchmark.sh
+    bash tests/run_benchmark.sh /path/to/change.patch nvim
+    bash tests/run_benchmark.sh /path/to/change.patch vim
 
 The benchmark reports ordinary file loading, first-time full-buffer highlighting,
 reuse of the unchanged buffer, forced refresh, and disabling/cleanup, in
@@ -121,7 +124,7 @@ editor, so they exclude your other plugins and interactive screen redraws.
 To measure automatic highlighting of a saved Git history instead of full-buffer
 preparation, use the optional third argument **git**:
 
-    bash diff-patch-highlight/tests/run_benchmark.sh /path/to/history.git nvim git
+    bash tests/run_benchmark.sh /path/to/history.git nvim git
 
 This reports file loading, first visible-hunk preparation, cached updates, and
 scrolling to the end and back. Hunk counts show how much was actually cached.
@@ -130,7 +133,7 @@ The profiling environment variable below also works with this mode.
 For a detailed function profile:
 
     PATCH_HIGHLIGHT_BENCHMARK_PROFILE=/tmp/diff-patch-highlight.profile \
-        bash diff-patch-highlight/tests/run_benchmark.sh /path/to/change.patch nvim
+        bash tests/run_benchmark.sh /path/to/change.patch nvim
 
 Use separate, sequential processes for repeated timing samples, with the same
 patch and editor settings. Function profiling adds overhead: use it to locate
@@ -150,14 +153,14 @@ the patch or your configuration.
 
 An optional virtual-UI reproduction uses Python with pynvim installed:
 
-    python3 diff-patch-highlight/tests/profile_ui.py /path/to/change.patch \
+    python3 tests/profile_ui.py /path/to/change.patch \
         --config /path/to/init.vim --check-scrolling
 
 Omit **--config** for a clean plugin-only reproduction. **--editor** selects the
 Neovim executable; **--columns** and **--rows** control the UI dimensions and
 default to 160 and 65. For example:
 
-    python3 diff-patch-highlight/tests/profile_ui.py /path/to/change.patch \
+    python3 tests/profile_ui.py /path/to/change.patch \
         --config /path/to/init.vim --columns 160 --rows 65
 
 This starts a separate editor and writes a JSON report and detailed profile to

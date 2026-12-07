@@ -18,12 +18,15 @@ The tests check source foregrounds, backgrounds on every changed line, stronger
 changed-word backgrounds, whole-patch yanks, and viewport preservation. Both Vim
 syntax and installed Neovim Tree-sitter parsers are exercised.
 
+Run the following shell commands from the plugin repository's root directory,
+which contains the top-level README.md.
+
 Regenerate the checked-in patches when intentionally updating the source examples:
 
-    python3 diff-patch-highlight/tests/fixtures/generate.py
+    python3 tests/fixtures/generate.py
 
 Validate their unified diff structure without applying them:
 
-    git apply --numstat diff-patch-highlight/tests/fixtures/mixed-languages.patch
-    git apply --numstat diff-patch-highlight/tests/fixtures/long-c-hunk.patch
-    git apply --numstat diff-patch-highlight/tests/fixtures/added-rust-module.patch
+    git apply --numstat tests/fixtures/mixed-languages.patch
+    git apply --numstat tests/fixtures/long-c-hunk.patch
+    git apply --numstat tests/fixtures/added-rust-module.patch
