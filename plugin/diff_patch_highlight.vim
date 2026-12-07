@@ -7,6 +7,7 @@ let g:loaded_diff_patch_highlight = 1
 
 command! -bang -nargs=? DiffPatchHighlight call diff_patch_highlight#enable(<q-args>, <bang>0)
 command! DiffPatchHighlightDisable call diff_patch_highlight#disable()
+command! DiffPatchHighlightFile echo diff_patch_highlight#file()
 
 augroup diff_patch_highlight
     autocmd!

@@ -48,6 +48,16 @@ COMMANDS                                             *:DiffPatchHighlight*
     Disable highlighting for this buffer in all its windows and restore normal
     diff syntax. Use :DiffPatchHighlight to enable it again.
 
+                                                     *:DiffPatchHighlightFile*
+:DiffPatchHighlightFile
+    Show the source filename for the hunk containing the cursor, including its
+    @@ header. Renames show old/path -> new/path. Additions use the new filename;
+    deletions use the old one. Conventional a/ and b/ prefixes and timestamps
+    are removed; Git quotes and escapes are preserved as written in the patch.
+    Outside a unified hunk, or when its file headers are missing, show a message
+    explaining why no filename is available. This command also works with
+    highlighting disabled and leaves the cursor, search, and registers unchanged.
+
 KEYBINDINGS                                          *diff-patch-highlight-keybindings*
 
 The plugin does not assign keys automatically. Add Normal-mode mappings to your
@@ -70,6 +80,8 @@ For mappings available only in diff buffers, use a FileType autocmd instead: >
                     \ nnoremap <buffer> <silent> <leader>ph :DiffPatchHighlight<CR>
         autocmd FileType diff
                     \ nnoremap <buffer> <silent> <leader>pd :DiffPatchHighlightDisable<CR>
+        autocmd FileType diff
+                    \ nnoremap <buffer> <silent> <leader>pf :DiffPatchHighlightFile<CR>
     augroup END
 <
 Both styles work in Vim and Neovim. Choose one to avoid defining the same keys

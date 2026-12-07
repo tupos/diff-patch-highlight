@@ -36,6 +36,12 @@ file headers. **:echo b:diff_patch_highlight_backends** reports the backend used
 for each language. Full command, setting, color, and limitation documentation is
 in **:help diff-patch-highlight**.
 
+Use **:DiffPatchHighlightFile** to show the source filename for the hunk under
+your cursor without moving it. Renames show **old/path -> new/path**; additions
+use the new filename and deletions the old one. Conventional **a/** and **b/**
+prefixes and timestamps are removed; Git quotes and escapes are kept as written.
+It also works when highlighting is disabled.
+
 ## Keybindings
 
 The plugin does not assign keys automatically. To bind its commands, add these
@@ -51,6 +57,14 @@ and prepare the full buffer, respectively. Replace the keys or the filetype to
 suit your setup. If you have not set **mapleader**, the leader key is a backslash,
 so the first mapping is **\ph**.
 These mappings work in both Vim and Neovim.
+
+To show the hunk's filename with **<leader>pf**, only in diff buffers:
+
+    augroup diff_patch_highlight_file_key
+        autocmd!
+        autocmd FileType diff
+                    \ nnoremap <buffer> <silent> <leader>pf :DiffPatchHighlightFile<CR>
+    augroup END
 
 ## Tests and examples
 

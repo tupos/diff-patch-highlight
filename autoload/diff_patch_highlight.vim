@@ -44,6 +44,16 @@ function! s:Filetype(header) abort
     return type(filetype) == v:t_string && filetype =~# '^\w\+$' ? filetype : ''
 endfunction
 
+" Keep Git quoting/escapes as written, remove timestamps and conventional side
+" prefixes, and treat /dev/null as an absent file rather than a filename.
+function! s:Filename(header, side) abort
+    let path = substitute(strpart(a:header, 4), '\t.*$', '', '')
+    if path ==# '/dev/null'
+        return ''
+    endif
+    return substitute(path, '^\("\?\)' . a:side . '/', '\1', '')
+endfunction
+
 " Tokens retain their original byte positions, including whitespace. This lets
 " the word comparison map highlights back without rebuilding or normalizing text.
 function! s:Tokens(text) abort
@@ -128,16 +138,23 @@ function! s:Parse(lines) abort
     let hunks = []
     let old_type = ''
     let new_type = ''
+    let old_file = ''
+    let new_file = ''
     let i = 0
     while i < len(a:lines)
         let text = a:lines[i]
         if text =~# '^diff '
             let old_type = ''
             let new_type = ''
+            let old_file = ''
+            let new_file = ''
         elseif text =~# '^--- '
             let old_type = s:Filetype(text)
+            let old_file = s:Filename(text, 'a')
+            let new_file = ''
         elseif text =~# '^+++ '
             let new_type = s:Filetype(text)
+            let new_file = s:Filename(text, 'b')
         endif
         let header = matchlist(text, '^@@ -\d\+\%(,\(\d\+\)\)\? +\d\+\%(,\(\d\+\)\)\? @@')
         let i += 1
@@ -147,7 +164,7 @@ function! s:Parse(lines) abort
         let old_left = header[1] ==# '' ? 1 : str2nr(header[1])
         let new_left = header[2] ==# '' ? 1 : str2nr(header[2])
         let hunk = {'old': [], 'new': [], 'old_type': old_type, 'new_type': new_type,
-                    \ 'first': i, 'pairs': []}
+                    \ 'first': i, 'pairs': [], 'old_file': old_file, 'new_file': new_file}
         let removed = []
         let added = []
         while i < len(a:lines) && (old_left > 0 || new_left > 0)
@@ -187,6 +204,41 @@ function! s:Parse(lines) abort
         call add(hunks, hunk)
     endwhile
     return hunks
+endfunction
+
+" Report the source file without moving the cursor or running syntax work.
+" Reuse the current index; if highlighting is disabled or an edit has made the
+" index stale, parse the patch locally without changing the display/cache.
+function! diff_patch_highlight#file() abort
+    if &filetype !=# 'diff'
+        return 'DiffPatchHighlight: current buffer is not a diff'
+    endif
+    let cache = get(b:, 'diff_patch_highlight_cache', {})
+    let hunks = get(cache, 'tick', -1) == b:changedtick
+                \ ? cache.hunks : s:Parse(getline(1, '$'))
+    let row = line('.')
+    " Hunks are ordered and disjoint, so binary search avoids walking every
+    " hunk each time the filename is requested in a large patch.
+    let first = 0
+    let last = len(hunks) - 1
+    while first <= last
+        let middle = (first + last) / 2
+        let hunk = hunks[middle]
+        if row < hunk.first
+            let last = middle - 1
+        elseif row > hunk.last
+            let first = middle + 1
+        else
+            if !empty(hunk.old_file) && !empty(hunk.new_file)
+                        \ && hunk.old_file !=# hunk.new_file
+                return hunk.old_file . ' -> ' . hunk.new_file
+            endif
+            let filename = empty(hunk.new_file) ? hunk.old_file : hunk.new_file
+            return empty(filename)
+                        \ ? 'DiffPatchHighlight: filename unavailable for this hunk' : filename
+        endif
+    endwhile
+    return 'DiffPatchHighlight: cursor is not in a unified hunk'
 endfunction
 
 " Prefer Neovim's installed Tree-sitter parser/queries. The fallback loads a

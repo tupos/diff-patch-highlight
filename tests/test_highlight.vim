@@ -60,6 +60,24 @@ function! s:Open(lines) abort
     call assert_equal(0, &l:conceallevel, 'Patch markers might be concealed')
 endfunction
 
+" The filename command must only report information: no cursor/view movement,
+" buffer/register/search changes, highlight rebuilds, or interference with matches.
+function! s:FileAt(row, expected) abort
+    call cursor(a:row, 2)
+    let state = [getpos('.'), winsaveview(), getreg('"'), getreg('0'), getreg('/'),
+                \ v:searchforward, b:changedtick, &modified, getmatches()]
+    let text = getline(1, '$')
+    let rendered = deepcopy(get(get(b:, 'diff_patch_highlight_cache', {}), 'rendered', {}))
+    call assert_equal(a:expected, trim(execute('DiffPatchHighlightFile')),
+                \ 'Wrong source filename at patch line ' . a:row)
+    call assert_equal(state, [getpos('.'), winsaveview(), getreg('"'), getreg('0'), getreg('/'),
+                \ v:searchforward, b:changedtick, &modified, getmatches()],
+                \ 'Filename command changed editor state')
+    call assert_equal(text, getline(1, '$'), 'Filename command changed patch bytes')
+    call assert_equal(rendered, get(get(b:, 'diff_patch_highlight_cache', {}), 'rendered', {}),
+                \ 'Filename command rebuilt highlighting')
+endfunction
+
 let s:mixed = [
             \ 'diff --git a/lib.rs b/lib.rs', '--- a/lib.rs', '+++ b/lib.rs',
             \ '@@ -1,3 +1,3 @@', '-fn old() {', '+fn new() {',
@@ -80,6 +98,19 @@ call assert_equal(synIDattr(synIDtrans(hlID('pythonString')), 'fg', 'gui'),
 call assert_equal('', s:GroupAt(3, 1), 'File header painted as code')
 call assert_equal('', s:GroupAt(15, 1), 'Mail footer painted as a deletion')
 call assert_equal('', s:GroupAt(7, 1), 'Context marker changed')
+
+" Headers, removed/added/context lines all belong to the same source file.
+let s:filename_view = winsaveview()
+for s:row in range(4, 8)
+    call s:FileAt(s:row, 'lib.rs')
+endfor
+for s:row in range(12, 14)
+    call s:FileAt(s:row, 'main.py')
+endfor
+for s:row in [1, 9, 15, 16]
+    call s:FileAt(s:row, 'DiffPatchHighlight: cursor is not in a unified hunk')
+endfor
+call winrestview(s:filename_view)
 
 " Matches are independent per window. Refresh/disable must preserve other owners.
 let s:unrelated = matchadd('Search', 'NEVER_MATCH_THIS')
@@ -134,11 +165,13 @@ call s:Open(['--- /dev/null', '+++ "b/new file.custom"', '@@ -0,0 +1 @@',
             \ '+hello', '\ No newline at end of file'])
 call assert_equal('#e6ffec', s:ColorAt(4, 1, 'bg'))
 call assert_equal('', s:GroupAt(5, 1))
+call s:FileAt(4, '"new file.custom"')
 let g:diff_patch_highlight_filetypes = {'custom': 'python'}
 DiffPatchHighlight
 call assert_equal('vim', b:diff_patch_highlight_backends.python)
 call s:Open(['--- a/gone.rs', '+++ /dev/null', '@@ -1 +0,0 @@', '-let gone = 1;'])
 call assert_equal('#ffebe9', s:ColorAt(4, 1, 'bg'))
+call s:FileAt(4, 'gone.rs')
 
 " Multibyte identifiers use byte columns, including the one-byte patch prefix.
 call s:Open(['--- a/lib.rs', '+++ b/lib.rs', '@@ -1 +1 @@',
@@ -148,6 +181,7 @@ call assert_equal('#acf2bd', s:ColorAt(5, match(getline(5), '2') + 1, 'bg'))
 call s:Open(['@@ -1 +1 @@', '-let old = 1;', '+let new = 1;'])
 DiffPatchHighlight rust
 call assert_equal('vim', b:diff_patch_highlight_backends.rust)
+call s:FileAt(2, 'DiffPatchHighlight: filename unavailable for this hunk')
 
 " Two changed words with unchanged source between them must stay separate.
 call s:Open(['--- a/lib.rs', '+++ b/lib.rs', '@@ -1 +1 @@',
@@ -167,6 +201,45 @@ call assert_equal('#acf2bd', s:ColorAt(5, 9, 'bg'))
 " A valid removed code line may itself resemble a file header.
 call s:Open(['--- a/data.unknown', '+++ b/data.unknown', '@@ -1 +0,0 @@', '--- code'])
 call assert_equal('#ffebe9', s:ColorAt(4, 2, 'bg'))
+
+" Multiple hunks retain rename information, even when code resembles headers.
+call s:Open(['--- a/old.unknown', '+++ b/new.unknown', '@@ -1,2 +1,2 @@',
+            \ '--- code', '+++ code', ' context', '@@ -10 +10 @@', '-old', '+new'])
+for s:row in range(3, 9)
+    call s:FileAt(s:row, 'old.unknown -> new.unknown')
+endfor
+
+" Read fresh headers without refreshing highlighting, including while disabled.
+DiffPatchHighlightDisable
+call setline(1, '--- a/fresh.unknown')
+call setline(2, '+++ b/fresh.unknown')
+call s:FileAt(8, 'fresh.unknown')
+call assert_true(b:diff_patch_highlight_disabled, 'Filename command enabled highlighting')
+unlet! b:diff_patch_highlight_cache
+call s:FileAt(4, 'fresh.unknown')
+call assert_false(exists('b:diff_patch_highlight_cache'), 'Filename command created a render cache')
+
+" Ordinary paths, spaces, Unicode, timestamps, and Git quoting are preserved.
+for s:case in [
+            \ ['--- src/plain.unknown', '+++ src/plain.unknown', 'src/plain.unknown'],
+            \ ['--- a/café.unknown', '+++ b/café.unknown', 'café.unknown'],
+            \ ["--- a/name with spaces.unknown\t2026-01-01", "+++ b/name with spaces.unknown\t2026-01-02", 'name with spaces.unknown'],
+            \ ['--- "a/caf\303\251.unknown"', '+++ "b/caf\303\251.unknown"', '"caf\303\251.unknown"']]
+    call s:Open([s:case[0], s:case[1], '@@ -1 +1 @@', '-old', '+new'])
+    call s:FileAt(5, s:case[2])
+endfor
+
+" Missing headers in another file must not inherit the previous filename.
+call s:Open(['diff --git a/first.unknown b/first.unknown',
+            \ '--- a/first.unknown', '+++ b/first.unknown', '@@ -1 +1 @@', '-old', '+new',
+            \ 'diff --git a/second.unknown b/second.unknown', '@@ -1 +1 @@', '-old', '+new'])
+call s:FileAt(9, 'DiffPatchHighlight: filename unavailable for this hunk')
+call s:Open(['diff --git a/image.png b/image.png', 'Binary files differ'])
+call s:FileAt(2, 'DiffPatchHighlight: cursor is not in a unified hunk')
+enew!
+setlocal filetype=text
+call assert_equal('DiffPatchHighlight: current buffer is not a diff',
+            \ trim(execute('DiffPatchHighlightFile')))
 
 " Tree-sitter is exercised when the local Neovim installation has a C parser.
 if has('nvim')

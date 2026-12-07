@@ -59,6 +59,11 @@ to the block. File headers and other patch metadata stay outside that code.
 Old and new filenames are interpreted separately; settings or an explicit
 command can override language detection.
 
+Each hunk also remembers its old and new filenames. **:DiffPatchHighlightFile**
+looks up the hunk containing the cursor and displays its filename, or both names
+for a rename. It reuses the index when it matches the current patch text.
+Otherwise it reads the patch again without calculating or installing colors.
+
 When any part of a hunk is visible, the plugin calculates highlighting for that
 whole hunk and remembers the result. For example, if a hunk contains 100 lines
 but only its first 10 are on screen, all 100 lines are processed.
