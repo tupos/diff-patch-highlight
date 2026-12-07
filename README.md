@@ -27,12 +27,18 @@ Until a parser is installed, normal Vim syntax highlighting is used automaticall
 
 Use **:DiffPatchHighlight** to enable or refresh highlighting and
 **:DiffPatchHighlightDisable** to return to ordinary diff syntax. Highlighting is
-enabled automatically for buffers with **filetype=diff** or **filetype=git**.
+enabled automatically for buffers with **filetype=diff**, **filetype=git**, or
+**filetype=fugitive**.
 This includes Fugitive commit views opened from **:G log** with Enter, and
 **:G log -p** output. Commit metadata keeps its normal Git syntax, and Git views
 without unified hunks keep their normal display. Visible hunks are prepared first;
 scrolling prepares new hunks and reuses those already cached. Git views locate
 hunks around the viewport without indexing the entire commit history.
+
+Fugitive's **:G** status view is supported too. Press **=** on a changed file to
+expand or collapse its hunks. Visible expanded hunks receive source syntax colors;
+file entries keep Fugitive's syntax and staging controls.
+
 Use **:DiffPatchHighlight!** to explicitly prepare the entire buffer. On a large
 **:G log -p** history this requests processing of every hunk and can be expensive.
 
@@ -63,11 +69,12 @@ suit your setup. If you have not set **mapleader**, the leader key is a backslas
 so the first mapping is **\ph**.
 These mappings work in both Vim and Neovim.
 
-To show the hunk's filename with **<leader>pf**, only in diff and Git buffers:
+To show the hunk's filename with **<leader>pf**, only in diff, Git, and Fugitive
+status buffers:
 
     augroup diff_patch_highlight_file_key
         autocmd!
-        autocmd FileType diff,git
+        autocmd FileType diff,git,fugitive
                     \ nnoremap <buffer> <silent> <leader>pf :DiffPatchHighlightFile<CR>
     augroup END
 
@@ -91,6 +98,7 @@ To include tests using your installed Fugitive plugin:
 
 These create a temporary Git repository with two Rust commits and exercise
 **:G log** followed by Enter, **:G log -p**, and Fugitive's source navigation.
+Status-view checks also cover expansion, collapse, staging, and unstaging.
 The temporary repository is removed when the tests finish.
 
 The tests cover mixed languages, source foregrounds combined with diff

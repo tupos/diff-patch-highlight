@@ -40,16 +40,16 @@ flowchart LR
 
 ### Editor events and hunk selection
 
-The FileType event enables diff and Git buffers and schedules work. Initial
-painting runs at BufWinEnter, after file loading has settled. An idle callback
-also handles manually setting the filetype in an existing buffer.
+The FileType event enables diff, Git, and Fugitive status buffers and schedules
+work. Initial painting runs at BufWinEnter, after file loading has settled. An
+idle callback also handles manually setting the filetype in an existing buffer.
 
 Fugitive uses the git filetype for commit views and :G log -p output. Its
-FugitiveObject and FugitivePager events schedule an idle refresh when it finishes
-loading or reloads a view. Waiting until file loading settles avoids calculating
-the same highlights twice. The plugin colors unified hunks while keeping Git
-metadata, Fugitive's filetype, and its navigation mappings. Git output with no
-hunks keeps its normal display and conceal setting.
+FugitiveObject, FugitivePager, and FugitiveIndex events schedule an idle refresh
+after loading or reloading a view. Waiting until file loading settles avoids
+calculating the same highlights twice. The plugin colors unified hunks while
+keeping Git metadata, Fugitive's filetype, and its navigation mappings. Git
+output with no hunks keeps its normal display and conceal setting.
 
 Git histories can contain millions of lines. For these buffers, native editor
 searches find hunk headers near the window. Those candidates are read and parsed;
@@ -58,7 +58,17 @@ line number, so visiting another part of the history does not change earlier
 cache entries.
 File headers are read separately and reused between nearby hunks. Recorded
 patch line numbers account for where each small excerpt appears in the buffer.
-The full-buffer command explicitly switches to indexing every hunk.
+The full-buffer command explicitly prepares every hunk.
+
+Fugitive's status view inserts expanded hunks below file entries without Git
+file headers. The plugin reads each file's exact old and new paths from
+b:fugitive_status.files, separately for the staged and unstaged sections. It
+constructs temporary --- and +++ headers for the existing parser. Only those
+copies contain the extra headers; the status buffer keeps its original text.
+Section locations and nearby file information are reused within a buffer version.
+Expanding, collapsing, staging, or unstaging changes the buffer and refreshes its
+cached results. Visible status hunks use the same source coloring and rendering
+as commit diffs.
 
 The plugin responds to changes in the editor as follows:
 

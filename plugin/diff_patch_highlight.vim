@@ -13,10 +13,10 @@ augroup diff_patch_highlight
     autocmd!
     " FileType runs before the file-read changedtick settles. Prepare here,
     " then paint at BufWinEnter (or an idle timer for manual filetype changes).
-    autocmd FileType diff,git call diff_patch_highlight#schedule()
+    autocmd FileType diff,git,fugitive call diff_patch_highlight#schedule()
     " Fugitive can finish loading or reload Git output in an existing window.
     " Wait for the final file-read tick rather than rebuilding twice.
-    autocmd User FugitiveObject,FugitivePager call diff_patch_highlight#defer()
+    autocmd User FugitiveObject,FugitivePager,FugitiveIndex call diff_patch_highlight#defer()
     " Matches belong to windows, so opening the same patch in another split
     " needs its own matches even when the buffer's cached syntax is unchanged.
     autocmd BufWinEnter,WinEnter,TextChanged,TextChangedI *

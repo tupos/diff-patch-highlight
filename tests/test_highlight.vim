@@ -583,6 +583,109 @@ unlet! b:diff_patch_highlight_cache
 call s:FileAt(14, 'main.py')
 call assert_false(exists('b:diff_patch_highlight_cache'), 'Filename lookup created a render cache')
 
+" Expanded status hunks omit file headers. Exact paths come from the staged
+" and unstaged metadata, including spaces, deletions, and cross-language renames.
+let s:status_lines = ['Head: master', '', 'Unstaged (2)', 'M src/main.rs',
+            \ '@@ -1,2 +1,2 @@', '-let old = 1;', '+let current = 2;', ' // context',
+            \ 'M tools/client.py', '@@ -1 +1 @@', '-print("old")', '+print("new")', '',
+            \ 'Staged (3)', 'A new file.rs', '@@ -0,0 +1 @@', '+fn added() {}',
+            \ 'D gone.rs', '@@ -1 +0,0 @@', '-fn gone() {}',
+            \ 'R old.rs -> renamed.py', '@@ -1 +1 @@', '-let original = 1;', '+print("new")']
+enew!
+call setline(1, s:status_lines)
+let b:fugitive_status = {'files': {
+            \ 'Unstaged': {'src/main.rs': {'relative': ['src/main.rs']},
+            \              'tools/client.py': {'relative': ['tools/client.py']}},
+            \ 'Staged': {'new file.rs': {'relative': ['new file.rs']},
+            \            'gone.rs': {'relative': ['gone.rs']},
+            \            'old.rs -> renamed.py': {'relative': ['renamed.py', 'old.rs']}}}}
+setlocal nomodified readonly nomodifiable conceallevel=2
+let s:status_tick = b:changedtick
+setfiletype fugitive
+doautocmd BufWinEnter
+call assert_equal('#e6ffec', s:ColorAt(7, 2, 'bg'), 'Status hunk was not highlighted automatically')
+call assert_equal(synIDattr(synIDtrans(hlID('rustKeyword')), 'fg', 'gui'),
+            \ s:ColorAt(7, 2, 'fg'), 'Status hunk lacks Rust syntax')
+call assert_equal('', s:GroupAt(4, 1), 'Status file entry was painted as code')
+DiffPatchHighlight!
+call s:FileAt(7, 'src/main.rs')
+call s:FileAt(12, 'tools/client.py')
+call s:FileAt(17, 'new file.rs')
+call s:FileAt(20, 'gone.rs')
+call s:FileAt(24, 'old.rs -> renamed.py')
+call assert_equal(synIDattr(synIDtrans(hlID('pythonString')), 'fg', 'gui'),
+            \ s:ColorAt(12, 9, 'fg'), 'Adjacent status files shared the wrong language')
+call assert_equal(synIDattr(synIDtrans(hlID('rustKeyword')), 'fg', 'gui'),
+            \ s:ColorAt(23, 2, 'fg'), 'Status rename lost its old language')
+call assert_equal(synIDattr(synIDtrans(hlID('pythonString')), 'fg', 'gui'),
+            \ s:ColorAt(24, 9, 'fg'), 'Status rename lost its new language')
+call assert_equal(s:status_lines, getline(1, '$'), 'Status adapter rewrote the buffer')
+call assert_equal(s:status_tick, b:changedtick)
+call assert_equal('fugitive', &filetype)
+call assert_equal('fugitive', &syntax)
+call assert_true(&readonly)
+call assert_false(&modifiable)
+call assert_false(&modified)
+DiffPatchHighlightDisable
+unlet! b:diff_patch_highlight_cache
+call s:FileAt(24, 'old.rs -> renamed.py')
+call assert_equal([], getmatches())
+call assert_equal(2, &l:conceallevel)
+
+" Collapsing in place removes old matches without requiring a window switch.
+DiffPatchHighlight
+setlocal modifiable
+silent %delete _
+call setline(1, ['Head: master', '', 'Unstaged (1)', 'M src/main.rs'])
+setlocal nomodified nomodifiable
+doautocmd TextChanged
+call assert_equal([], getmatches(), 'Collapsed status entries retained code highlights')
+call assert_equal(2, &l:conceallevel)
+
+" Quoted synthetic headers preserve a literal tab in the metadata filename.
+enew!
+let s:tab_path = "tab\tname.rs"
+call setline(1, ['Head: master', '', 'Unstaged (1)', 'M ' . s:tab_path,
+            \ '@@ -1 +1 @@', '-let old = 1;', '+let fresh = 2;'])
+let b:fugitive_status = {'files': {'Unstaged': {}, 'Staged': {}}}
+let b:fugitive_status.files.Unstaged[s:tab_path] = {'relative': [s:tab_path]}
+setlocal nomodified
+setfiletype fugitive
+doautocmd BufWinEnter
+call s:FileAt(7, '"tab\tname.rs"')
+call assert_equal(synIDattr(synIDtrans(hlID('rustKeyword')), 'fg', 'gui'),
+            \ s:ColorAt(7, 2, 'fg'), 'Tab in status filename broke language detection')
+
+" Many collapsed file entries must not make status highlighting build a full
+" index. Only the visible expanded file needs a parsed hunk and source records.
+enew!
+let s:status_many = ['Head: master', '', 'Unstaged (5001)', 'M src/main.rs',
+            \ '@@ -1 +1 @@', '-let old = 1;', '+let fresh = 2;']
+let s:status_files = {'src/main.rs': {'relative': ['src/main.rs']}}
+for s:index in range(5000)
+    let s:path = 'src/hidden_' . s:index . '.rs'
+    call add(s:status_many, 'M ' . s:path)
+    let s:status_files[s:path] = {'relative': [s:path]}
+endfor
+call setline(1, s:status_many)
+let b:fugitive_status = {'files': {'Unstaged': s:status_files, 'Staged': {}}}
+setlocal nomodified
+setfiletype fugitive
+doautocmd BufWinEnter
+call assert_true(b:diff_patch_highlight_cache.lazy, 'Status listing used eager parsing')
+call assert_equal(1, len(b:diff_patch_highlight_cache.hunks), 'Collapsed entries created hunk records')
+call assert_equal('#e6ffec', s:ColorAt(7, 2, 'bg'), 'Large status listing missed its visible hunk')
+
+" Missing metadata keeps diff backgrounds and reports unavailable filenames.
+enew!
+call setline(1, ['Head: master', '', 'Unstaged (1)', 'M unknown.rs',
+            \ '@@ -1 +1 @@', '-let old = 1;', '+let fresh = 2;'])
+setlocal nomodified
+setfiletype fugitive
+doautocmd BufWinEnter
+call assert_equal('#e6ffec', s:ColorAt(7, 1, 'bg'), 'Missing metadata suppressed diff backgrounds')
+call s:FileAt(7, 'DiffPatchHighlight: filename unavailable for this hunk')
+
 " Optional checks load the real Fugitive plugin and use the runner's temporary
 " history. No manual highlighting command is used to make either workflow work.
 if !empty($PATCH_HIGHLIGHT_FUGITIVE_RTP)
@@ -639,6 +742,74 @@ if !empty($PATCH_HIGHLIGHT_FUGITIVE_RTP)
     call assert_equal('rust', &filetype, 'Fugitive source navigation was broken')
     call assert_equal([], filter(getmatches(), 'v:val.group =~# "^DiffPatchSyntax_"'),
                 \ 'Git highlights leaked into the source buffer')
+
+    " Use real status mappings to expand/collapse and move the change between
+    " unstaged and staged sections. Batch scripts do not run idle TextChanged
+    " events automatically, so dispatch those after the real mappings finish.
+    " Leave the temporary fixture clean afterward.
+    call writefile(['fn main() {', '    let status = 3;', '    println!("{status}");', '}'],
+                \ $PATCH_HIGHLIGHT_FUGITIVE_REPO . '/main.rs')
+    execute 'edit ' . fnameescape($PATCH_HIGHLIGHT_FUGITIVE_REPO . '/main.rs')
+    G
+    sleep 10m
+    call assert_equal('fugitive', &filetype)
+    call assert_equal([], getmatches(), 'Collapsed Fugitive status acquired code highlights')
+    let s:status_maps = [maparg('=', 'n'), maparg('s', 'n'), maparg('u', 'n')]
+    call search('^M main\.rs$', 'w')
+    call feedkeys('=', 'xt')
+    redraw!
+    sleep 10m
+    let s:status_row = search('^+    let status = 3;', 'nw')
+    call assert_true(s:status_row > 0, 'Status expansion did not expose the expected change')
+    execute 'normal! ' . max([1, s:status_row]) . 'Gzt'
+    redraw!
+    execute 'doautocmd ' . s:scroll_event
+    call assert_equal('#e6ffec', s:ColorAt(s:status_row, 6, 'bg'), 'Expanded status lacks diff background')
+    call assert_equal(synIDattr(synIDtrans(hlID('rustKeyword')), 'fg', 'gui'),
+                \ s:ColorAt(s:status_row, 6, 'fg'), 'Expanded status lacks Rust syntax')
+    call s:FileAt(s:status_row, 'main.rs')
+    call feedkeys('=', 'xt')
+    redraw!
+    doautocmd TextChanged
+    sleep 10m
+    call assert_equal(0, search('^@@ ', 'nw'), 'Status collapse left a hunk')
+    call assert_equal([], getmatches(), 'Status collapse left code highlights')
+    call search('^M main\.rs$', 'w')
+    call feedkeys('=', 'xt')
+    redraw!
+    sleep 10m
+    call search('^M main\.rs$', 'w')
+    call feedkeys('s', 'xt')
+    redraw!
+    doautocmd TextChanged
+    sleep 10m
+    call assert_true(has_key(b:fugitive_status.files.Staged, 'main.rs'), 'Fugitive staging failed')
+    call search('^M main\.rs$', 'w')
+    if search('^@@ ', 'nw') == 0
+        call feedkeys('=', 'xt')
+    endif
+    redraw!
+    sleep 10m
+    let s:status_row = search('^+    let status = 3;', 'nw')
+    call assert_true(s:status_row > 0, 'Staged status expansion has no expected hunk')
+    execute 'normal! ' . max([1, s:status_row]) . 'Gzt'
+    redraw!
+    execute 'doautocmd ' . s:scroll_event
+    call assert_equal('#e6ffec', s:ColorAt(s:status_row, 6, 'bg'), 'Staged hunk has no diff background')
+    call assert_equal(synIDattr(synIDtrans(hlID('rustKeyword')), 'fg', 'gui'),
+                \ s:ColorAt(s:status_row, 6, 'fg'), 'Staged hunk has no Rust syntax')
+    call s:FileAt(s:status_row, 'main.rs')
+    call assert_equal(s:status_maps, [maparg('=', 'n'), maparg('s', 'n'), maparg('u', 'n')],
+                \ 'Plugin replaced Fugitive status mappings')
+    call search('^M main\.rs$', 'w')
+    call feedkeys('u', 'xt')
+    redraw!
+    doautocmd TextChanged
+    sleep 10m
+    call assert_true(empty(b:fugitive_status.files.Staged), 'Fugitive unstaging failed')
+    call assert_true(has_key(b:fugitive_status.files.Unstaged, 'main.rs'))
+    call writefile(['fn main() {', '    let fresh = 2;', '    println!("{fresh}");', '}'],
+                \ $PATCH_HIGHLIGHT_FUGITIVE_REPO . '/main.rs')
 endif
 
 if !empty(v:errors)

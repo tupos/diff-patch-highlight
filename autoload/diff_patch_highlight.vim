@@ -208,10 +208,60 @@ function! s:Parse(lines, ...) abort
     return hunks
 endfunction
 
-" Git logs can contain millions of lines. Use native searches to find headers
+" Status buffers omit Git file headers. Read exact old/new paths from Fugitive's
+" per-section metadata rather than splitting a displayed rename or quoted path.
+" Section positions are collected once per buffer version with native searches.
+function! s:StatusFile(cache, row) abort
+    let records = get(get(b:, 'fugitive_status', {}), 'files', {})
+    if !has_key(a:cache, 'sections')
+        let a:cache.sections = {}
+        for section in ['Unstaged', 'Staged']
+            if empty(get(records, section, {}))
+                continue
+            endif
+            call cursor(1, 1)
+            let start = search('^' . section . ' (\d\++\=)$', 'cnW')
+            if start
+                let a:cache.sections[section] = start
+            endif
+        endfor
+    endif
+    call cursor(a:row, 1)
+    let entry = search('^[A-Z?] ', 'bcnW')
+    let file = {'first': entry, 'last': a:row, 'prefix': []}
+    let heading = ''
+    let nearest = 0
+    for [section, start] in items(a:cache.sections)
+        if start < entry && start > nearest
+            let heading = section
+            let nearest = start
+        endif
+    endfor
+    let label = strpart(getline(entry), 2)
+    let info = get(get(records, heading, {}), label, {})
+    let paths = get(info, 'relative', [])
+    if type(paths) != v:t_list || empty(paths)
+                \ || type(paths[0]) != v:t_string || type(paths[-1]) != v:t_string
+        return file
+    endif
+    let status = strpart(getline(entry), 0, 1)
+    let old = status ==# 'A' ? '/dev/null' : 'a/' . paths[-1]
+    let new = status ==# 'D' ? '/dev/null' : 'b/' . paths[0]
+    for [marker, path] in [['--- ', old], ['+++ ', new]]
+        " Quote control characters so a tab in a filename is not interpreted
+        " as a timestamp. These temporary headers are never added to the buffer.
+        if path =~# '[[:cntrl:]"\\]'
+            let path = json_encode(path)
+        endif
+        call add(file.prefix, marker . path)
+    endfor
+    return file
+endfunction
+
+" Git and status views can be large. Use native searches to find headers
 " around the viewport, then parse/cache nearby hunks. Dictionary keys
 " are patch line numbers, so newly discovered hunks do not change existing IDs.
-function! s:GitHunks(cache, first, last) abort
+function! s:ViewHunks(cache, first, last) abort
     let view = winsaveview()
     let direction = v:searchforward
     try
@@ -242,24 +292,30 @@ function! s:GitHunks(cache, first, last) abort
                     continue
                 endif
                 call cursor(row, 1)
-                let next = search('^@@\|^diff \|^commit ', 'nW', limit + 1)
+                let boundary = &filetype ==# 'fugitive'
+                            \ ? '^@@\|^[A-Z?] \|^$' : '^@@\|^diff \|^commit '
+                let next = search(boundary, 'nW', limit + 1)
                 let last = next ? next - 1 : limit
                 if last < a:first
                     continue
                 endif
                 let window = win_getid()
                 let file = get(a:cache.files, window, {})
-                " Start at the Git file header so deleted text resembling
-                " --- / +++ headers cannot change the filename or language.
+                " Read real Git headers or status metadata, so deleted text
+                " resembling --- / +++ headers cannot change the file identity.
                 if row < get(file, 'first', 1) || row > get(file, 'last', 0)
-                    let first = search('^diff --git ', 'bcnW')
-                    let prefix = []
-                    if first
-                        call cursor(first, 1)
-                        let first_hunk = search(s:hunk_header, 'nW', row)
-                        let prefix = getline(first, first_hunk - 1)
+                    if &filetype ==# 'fugitive'
+                        let file = s:StatusFile(a:cache, row)
+                    else
+                        let first = search('^diff --git ', 'bcnW')
+                        let prefix = []
+                        if first
+                            call cursor(first, 1)
+                            let first_hunk = search(s:hunk_header, 'nW', row)
+                            let prefix = getline(first, first_hunk - 1)
+                        endif
+                        let file = {'first': first, 'last': row, 'prefix': prefix}
                     endif
-                    let file = {'first': first, 'last': row, 'prefix': prefix}
                     let a:cache.files[window] = file
                 endif
                 " A following @@ header still belongs to this file. Remember
@@ -287,15 +343,15 @@ endfunction
 " Reuse known hunks or discover a Git hunk on demand. With a stale/absent cache,
 " parse locally without enabling highlighting or installing matches.
 function! diff_patch_highlight#file() abort
-    if index(['diff', 'git'], &filetype) < 0
+    if index(['diff', 'git', 'fugitive'], &filetype) < 0
         return 'DiffPatchHighlight: current buffer is not a diff'
     endif
     let row = line('.')
     let cache = get(b:, 'diff_patch_highlight_cache', {})
     let current = get(cache, 'tick', -1) == b:changedtick
-    if &filetype ==# 'git' && (!current || get(cache, 'lazy', 0))
+    if &filetype !=# 'diff' && (!current || get(cache, 'lazy', 0))
         let index = current ? cache : {'hunks': {}, 'files': {}}
-        let hunks = s:GitHunks(index, row, row)
+        let hunks = s:ViewHunks(index, row, row)
     else
         let hunks = current ? cache.hunks : s:Parse(getline(1, '$'))
     endif
@@ -551,7 +607,7 @@ function! diff_patch_highlight#update(...) abort
     if s:busy
         return
     endif
-    if index(['diff', 'git'], &filetype) < 0 || get(b:, 'diff_patch_highlight_disabled', 0)
+    if index(['diff', 'git', 'fugitive'], &filetype) < 0 || get(b:, 'diff_patch_highlight_disabled', 0)
         call s:Clear()
         return
     endif
@@ -562,9 +618,9 @@ function! diff_patch_highlight#update(...) abort
         call s:Defaults()
         let cache = get(b:, 'diff_patch_highlight_cache', {})
         if get(cache, 'tick', -1) != tick || get(cache, 'epoch', -1) != s:epoch
-                    \ || (full && get(cache, 'lazy', 0))
+                    \ || (full && get(cache, 'lazy', 0) && &filetype ==# 'git')
             let b:diff_patch_highlight_generation = get(b:, 'diff_patch_highlight_generation', 0) + 1
-            let lazy = &filetype ==# 'git' && !full
+            let lazy = &filetype ==# 'fugitive' || (&filetype ==# 'git' && !full)
             let cache = {'tick': tick, 'epoch': s:epoch, 'lazy': lazy,
                         \ 'hunks': lazy ? {} : s:Parse(getline(1, '$')), 'files': {},
                         \ 'rendered': {}, 'generation': b:diff_patch_highlight_generation}
@@ -576,7 +632,9 @@ function! diff_patch_highlight#update(...) abort
         let first = line('w0')
         " A pending first redraw may not yet have a reliable w$ value.
         let last = max([line('w$'), first + winheight(0) - 1])
-        let hunks = cache.lazy ? s:GitHunks(cache, first, last) : cache.hunks
+        let scope_first = full ? 1 : first
+        let scope_last = full ? line('$') : last
+        let hunks = cache.lazy ? s:ViewHunks(cache, scope_first, scope_last) : cache.hunks
         for index in range(len(hunks))
             let hunk = hunks[index]
             if full || (hunk.first <= last && hunk.last >= first)
@@ -587,7 +645,7 @@ function! diff_patch_highlight#update(...) abort
         endfor
         " Git metadata needs no matches or conceal override, even when the
         " same history has cached code highlights elsewhere.
-        if &filetype ==# 'git' && empty(selected)
+        if &filetype !=# 'diff' && empty(selected)
             call s:Clear()
             return
         endif
@@ -663,7 +721,7 @@ endfunction
 " object/pager events use this without re-enabling a disabled buffer or clearing
 " its cache, so BufWinEnter and the idle callback can reuse the same results.
 function! diff_patch_highlight#defer() abort
-    if index(['diff', 'git'], &filetype) >= 0 && !get(b:, 'diff_patch_highlight_pending', 0)
+    if index(['diff', 'git', 'fugitive'], &filetype) >= 0 && !get(b:, 'diff_patch_highlight_pending', 0)
         let b:diff_patch_highlight_pending = 1
         call timer_start(0, function('s:Scheduled', [bufnr()]))
     endif
