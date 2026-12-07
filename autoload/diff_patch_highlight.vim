@@ -3,6 +3,7 @@
 " Only disposable scratch buffers are edited. The patch and registers are never
 " rewritten, and all reported columns are byte offsets, matching Vim's APIs.
 let s:busy = 0
+let s:hunk_header = '^@@ -\d\+\%(,\(\d\+\)\)\? +\d\+\%(,\(\d\+\)\)\? @@'
 let s:epoch = 0
 let s:groups = {}
 let s:style_groups = {}
@@ -134,7 +135,8 @@ endfunction
 " counts (which mean one line). A removed line starting with '-- ' is therefore
 " code inside a hunk, while Git's '-- ' mail footer is left alone outside it.
 " Each side stores [patch line, source text without marker, original marker].
-function! s:Parse(lines) abort
+function! s:Parse(lines, ...) abort
+    let offset = a:0 ? a:1 : 0
     let hunks = []
     let old_type = ''
     let new_type = ''
@@ -156,7 +158,7 @@ function! s:Parse(lines) abort
             let new_type = s:Filetype(text)
             let new_file = s:Filename(text, 'b')
         endif
-        let header = matchlist(text, '^@@ -\d\+\%(,\(\d\+\)\)\? +\d\+\%(,\(\d\+\)\)\? @@')
+        let header = matchlist(text, s:hunk_header)
         let i += 1
         if empty(header)
             continue
@@ -164,7 +166,7 @@ function! s:Parse(lines) abort
         let old_left = header[1] ==# '' ? 1 : str2nr(header[1])
         let new_left = header[2] ==# '' ? 1 : str2nr(header[2])
         let hunk = {'old': [], 'new': [], 'old_type': old_type, 'new_type': new_type,
-                    \ 'first': i, 'pairs': [], 'old_file': old_file, 'new_file': new_file}
+                    \ 'first': i + offset, 'pairs': [], 'old_file': old_file, 'new_file': new_file}
         let removed = []
         let added = []
         while i < len(a:lines) && (old_left > 0 || new_left > 0)
@@ -179,7 +181,7 @@ function! s:Parse(lines) abort
                         \ || (marker !=# '-' && new_left <= 0)
                 break
             endif
-            let record = [i + 1, strpart(text, 1), marker]
+            let record = [i + 1 + offset, strpart(text, 1), marker]
             if marker !=# '+'
                 call add(hunk.old, record)
                 let old_left -= 1
@@ -200,23 +202,103 @@ function! s:Parse(lines) abort
             let i += 1
         endwhile
         call s:QueuePairs(removed, added, hunk.pairs)
-        let hunk.last = i
+        let hunk.last = i + offset
         call add(hunks, hunk)
     endwhile
     return hunks
 endfunction
 
+" Git logs can contain millions of lines. Use native searches to find headers
+" around the viewport, then parse/cache nearby hunks. Dictionary keys
+" are patch line numbers, so newly discovered hunks do not change existing IDs.
+function! s:GitHunks(cache, first, last) abort
+    let view = winsaveview()
+    let direction = v:searchforward
+    try
+        call cursor(a:first, 1)
+        let previous = search(s:hunk_header, 'bcnW')
+        let rows = previous ? [previous] : []
+        let row = search(s:hunk_header, 'cnW', a:last)
+        while row
+            if empty(rows) || rows[-1] != row
+                call add(rows, row)
+            endif
+            if row >= a:last
+                break
+            endif
+            call cursor(row + 1, 1)
+            let row = search(s:hunk_header, 'cnW', a:last)
+        endwhile
+        let hunks = []
+        for row in rows
+            if !has_key(a:cache.hunks, row)
+                let header = matchlist(getline(row), s:hunk_header)
+                let old_count = header[1] ==# '' ? 1 : str2nr(header[1])
+                let new_count = header[2] ==# '' ? 1 : str2nr(header[2])
+                " The sum bounds the body even when every line is replaced.
+                " At most two Git no-newline markers can extend that body.
+                let limit = min([line('$'), row + old_count + new_count + 2])
+                if limit < a:first
+                    continue
+                endif
+                call cursor(row, 1)
+                let next = search('^@@\|^diff \|^commit ', 'nW', limit + 1)
+                let last = next ? next - 1 : limit
+                if last < a:first
+                    continue
+                endif
+                let window = win_getid()
+                let file = get(a:cache.files, window, {})
+                " Start at the Git file header so deleted text resembling
+                " --- / +++ headers cannot change the filename or language.
+                if row < get(file, 'first', 1) || row > get(file, 'last', 0)
+                    let first = search('^diff --git ', 'bcnW')
+                    let prefix = []
+                    if first
+                        call cursor(first, 1)
+                        let first_hunk = search(s:hunk_header, 'nW', row)
+                        let prefix = getline(first, first_hunk - 1)
+                    endif
+                    let file = {'first': first, 'last': row, 'prefix': prefix}
+                    let a:cache.files[window] = file
+                endif
+                " A following @@ header still belongs to this file. Remember
+                " that boundary so sequential hunk visits reuse its headers.
+                let file.last = max([file.last, next && getline(next) =~# '^@@ ' ? next : last])
+                let parsed = s:Parse(file.prefix + getline(row, last), row - len(file.prefix) - 1)
+                if empty(parsed)
+                    continue
+                endif
+                let a:cache.hunks[row] = parsed[0]
+            endif
+            let hunk = a:cache.hunks[row]
+            if hunk.first <= a:last && hunk.last >= a:first
+                call add(hunks, hunk)
+            endif
+        endfor
+        return hunks
+    finally
+        call winrestview(view)
+        let v:searchforward = direction
+    endtry
+endfunction
+
 " Report the source file without moving the cursor or running syntax work.
-" Reuse the current index; if highlighting is disabled or an edit has made the
-" index stale, parse the patch locally without changing the display/cache.
+" Reuse known hunks or discover a Git hunk on demand. With a stale/absent cache,
+" parse locally without enabling highlighting or installing matches.
 function! diff_patch_highlight#file() abort
-    if &filetype !=# 'diff'
+    if index(['diff', 'git'], &filetype) < 0
         return 'DiffPatchHighlight: current buffer is not a diff'
     endif
-    let cache = get(b:, 'diff_patch_highlight_cache', {})
-    let hunks = get(cache, 'tick', -1) == b:changedtick
-                \ ? cache.hunks : s:Parse(getline(1, '$'))
     let row = line('.')
+    let cache = get(b:, 'diff_patch_highlight_cache', {})
+    let current = get(cache, 'tick', -1) == b:changedtick
+    if &filetype ==# 'git' && (!current || get(cache, 'lazy', 0))
+        let index = current ? cache : {'hunks': {}, 'files': {}}
+        let hunks = s:GitHunks(index, row, row)
+    else
+        let hunks = current ? cache.hunks : s:Parse(getline(1, '$'))
+    endif
     " Hunks are ordered and disjoint, so binary search avoids walking every
     " hunk each time the filename is requested in a large patch.
     let first = 0
@@ -469,32 +551,46 @@ function! diff_patch_highlight#update(...) abort
     if s:busy
         return
     endif
-    if &filetype !=# 'diff' || get(b:, 'diff_patch_highlight_disabled', 0)
+    if index(['diff', 'git'], &filetype) < 0 || get(b:, 'diff_patch_highlight_disabled', 0)
         call s:Clear()
         return
     endif
     let tick = b:changedtick
+    let full = a:0 && a:1
     let s:busy = 1
     try
         call s:Defaults()
         let cache = get(b:, 'diff_patch_highlight_cache', {})
         if get(cache, 'tick', -1) != tick || get(cache, 'epoch', -1) != s:epoch
+                    \ || (full && get(cache, 'lazy', 0))
             let b:diff_patch_highlight_generation = get(b:, 'diff_patch_highlight_generation', 0) + 1
-            let cache = {'tick': tick, 'epoch': s:epoch, 'hunks': s:Parse(getline(1, '$')),
+            let lazy = &filetype ==# 'git' && !full
+            let cache = {'tick': tick, 'epoch': s:epoch, 'lazy': lazy,
+                        \ 'hunks': lazy ? {} : s:Parse(getline(1, '$')), 'files': {},
                         \ 'rendered': {}, 'generation': b:diff_patch_highlight_generation}
             let b:diff_patch_highlight_cache = cache
             let b:diff_patch_highlight_backends = {}
         endif
         let selected = []
+        let selected_hunks = []
         let first = line('w0')
         " A pending first redraw may not yet have a reliable w$ value.
         let last = max([line('w$'), first + winheight(0) - 1])
-        for index in range(len(cache.hunks))
-            let hunk = cache.hunks[index]
-            if (a:0 && a:1) || (hunk.first <= last && hunk.last >= first)
-                call add(selected, index)
+        let hunks = cache.lazy ? s:GitHunks(cache, first, last) : cache.hunks
+        for index in range(len(hunks))
+            let hunk = hunks[index]
+            if full || (hunk.first <= last && hunk.last >= first)
+                let key = cache.lazy ? hunk.first : index
+                call add(selected, key)
+                call add(selected_hunks, [key, hunk])
             endif
         endfor
+        " Git metadata needs no matches or conceal override, even when the
+        " same history has cached code highlights elsewhere.
+        if &filetype ==# 'git' && empty(selected)
+            call s:Clear()
+            return
+        endif
         let state = get(w:, 'diff_patch_highlight', {})
         if get(state, 'buffer', -1) == bufnr() && get(state, 'generation', -1) == cache.generation
                     \ && get(state, 'selected', []) == selected
@@ -503,8 +599,7 @@ function! diff_patch_highlight#update(...) abort
         call s:Clear()
         let positions = {}
         let forced = get(b:, 'diff_patch_highlight_filetype', '')
-        for index in selected
-            let hunk = cache.hunks[index]
+        for [index, hunk] in selected_hunks
             if !has_key(cache.rendered, index)
                 let changes = {}
                 for pair in hunk.pairs
@@ -561,7 +656,14 @@ function! diff_patch_highlight#schedule() abort
     let b:diff_patch_highlight_disabled = 0
     unlet! b:diff_patch_highlight_cache
     call s:Clear()
-    if !get(b:, 'diff_patch_highlight_pending', 0)
+    call diff_patch_highlight#defer()
+endfunction
+
+" Queue one refresh for this buffer after file loading settles. Fugitive's
+" object/pager events use this without re-enabling a disabled buffer or clearing
+" its cache, so BufWinEnter and the idle callback can reuse the same results.
+function! diff_patch_highlight#defer() abort
+    if index(['diff', 'git'], &filetype) >= 0 && !get(b:, 'diff_patch_highlight_pending', 0)
         let b:diff_patch_highlight_pending = 1
         call timer_start(0, function('s:Scheduled', [bufnr()]))
     endif

@@ -17,8 +17,12 @@ INSTALLATION                                         *diff-patch-highlight-insta
 Inside vim-plug's plugin block in .vimrc, use: >
     Plug 'tupos/diff-patch-highligh'
 <
-Run :PlugInstall and restart the editor. Files detected as filetype=diff are
-highlighted automatically. For a buffer with no detected filetype: >
+Run :PlugInstall and restart the editor. Buffers with filetype=diff or filetype=git
+are highlighted automatically. This includes Fugitive commit views opened from
+:G log with Enter, and :G log -p output. Git metadata keeps its normal syntax;
+Git views without unified hunks keep their normal display. Git history buffers
+locate hunks around the viewport instead of indexing the entire history.
+For a buffer with no detected filetype: >
     :setfiletype diff
 <
 Visible hunks are prepared first. Scrolling prepares new hunks and reuses already
@@ -28,11 +32,12 @@ as editor coordinates, not as a color entry for each byte.
 COMMANDS                                             *:DiffPatchHighlight*
 
 :DiffPatchHighlight
-    Enable or refresh the visible hunks in the current diff buffer.
+    Enable or refresh the visible hunks in the current diff or Git buffer.
 
                                                      *:DiffPatchHighlight!*
 :DiffPatchHighlight!
-    Explicitly prepare the entire buffer. This can take longer for a large patch.
+    Explicitly prepare the entire buffer. This can take longer for a large patch
+    or :G log -p history because every hunk is processed.
 
 :DiffPatchHighlight {filetype}
     Override language detection for this buffer. Useful for a patch fragment
@@ -73,14 +78,14 @@ prepares the full buffer. Replace these
 keys or the filetype to suit your setup. If mapleader is unset, the default leader
 is a backslash: the first mapping is then \ph. See |mapleader| and |nnoremap|.
 
-For mappings available only in diff buffers, use a FileType autocmd instead: >
+For mappings available only in diff and Git buffers, use a FileType autocmd: >
     augroup diff_patch_highlight_keys
         autocmd!
-        autocmd FileType diff
+        autocmd FileType diff,git
                     \ nnoremap <buffer> <silent> <leader>ph :DiffPatchHighlight<CR>
-        autocmd FileType diff
+        autocmd FileType diff,git
                     \ nnoremap <buffer> <silent> <leader>pd :DiffPatchHighlightDisable<CR>
-        autocmd FileType diff
+        autocmd FileType diff,git
                     \ nnoremap <buffer> <silent> <leader>pf :DiffPatchHighlightFile<CR>
     augroup END
 <

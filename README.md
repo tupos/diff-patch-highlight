@@ -27,9 +27,14 @@ Until a parser is installed, normal Vim syntax highlighting is used automaticall
 
 Use **:DiffPatchHighlight** to enable or refresh highlighting and
 **:DiffPatchHighlightDisable** to return to ordinary diff syntax. Highlighting is
-enabled automatically for buffers with **filetype=diff**. Visible hunks are
-prepared first; scrolling prepares new hunks and reuses those already cached.
-Use **:DiffPatchHighlight!** to explicitly prepare the entire buffer.
+enabled automatically for buffers with **filetype=diff** or **filetype=git**.
+This includes Fugitive commit views opened from **:G log** with Enter, and
+**:G log -p** output. Commit metadata keeps its normal Git syntax, and Git views
+without unified hunks keep their normal display. Visible hunks are prepared first;
+scrolling prepares new hunks and reuses those already cached. Git views locate
+hunks around the viewport without indexing the entire commit history.
+Use **:DiffPatchHighlight!** to explicitly prepare the entire buffer. On a large
+**:G log -p** history this requests processing of every hunk and can be expensive.
 
 Use **:DiffPatchHighlight rust** to select a language for a patch fragment without
 file headers. **:echo b:diff_patch_highlight_backends** reports the backend used
@@ -58,11 +63,11 @@ suit your setup. If you have not set **mapleader**, the leader key is a backslas
 so the first mapping is **\ph**.
 These mappings work in both Vim and Neovim.
 
-To show the hunk's filename with **<leader>pf**, only in diff buffers:
+To show the hunk's filename with **<leader>pf**, only in diff and Git buffers:
 
     augroup diff_patch_highlight_file_key
         autocmd!
-        autocmd FileType diff
+        autocmd FileType diff,git
                     \ nnoremap <buffer> <silent> <leader>pf :DiffPatchHighlightFile<CR>
     augroup END
 
@@ -75,6 +80,15 @@ Run the integration tests in all available editors:
 Or choose one editor:
 
     bash diff-patch-highlight/tests/run_tests.sh nvim
+
+To include tests using your installed Fugitive plugin:
+
+    PATCH_HIGHLIGHT_FUGITIVE_RTP=/path/to/vim-fugitive \
+        bash diff-patch-highlight/tests/run_tests.sh
+
+These create a temporary Git repository with two Rust commits and exercise
+**:G log** followed by Enter, **:G log -p**, and Fugitive's source navigation.
+The temporary repository is removed when the tests finish.
 
 The tests cover mixed languages, source foregrounds combined with diff
 backgrounds, changed words, multibyte text, literal marker yanks, split windows,
@@ -103,6 +117,15 @@ Neovim if available, otherwise Vim. The optional arguments select the patch and
 editor, respectively.
 It writes a JSON report to a temporary directory. Timings use a clean headless
 editor, so they exclude your other plugins and interactive screen redraws.
+
+To measure automatic highlighting of a saved Git history instead of full-buffer
+preparation, use the optional third argument **git**:
+
+    bash diff-patch-highlight/tests/run_benchmark.sh /path/to/history.git nvim git
+
+This reports file loading, first visible-hunk preparation, cached updates, and
+scrolling to the end and back. Hunk counts show how much was actually cached.
+The profiling environment variable below also works with this mode.
 
 For a detailed function profile:
 

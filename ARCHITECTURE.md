@@ -40,9 +40,25 @@ flowchart LR
 
 ### Editor events and hunk selection
 
-The FileType event enables the buffer and schedules work. Initial painting runs
-at BufWinEnter, after file loading has settled. An idle callback also handles
-manually setting the filetype in an existing buffer.
+The FileType event enables diff and Git buffers and schedules work. Initial
+painting runs at BufWinEnter, after file loading has settled. An idle callback
+also handles manually setting the filetype in an existing buffer.
+
+Fugitive uses the git filetype for commit views and :G log -p output. Its
+FugitiveObject and FugitivePager events schedule an idle refresh when it finishes
+loading or reloads a view. Waiting until file loading settles avoids calculating
+the same highlights twice. The plugin colors unified hunks while keeping Git
+metadata, Fugitive's filetype, and its navigation mappings. Git output with no
+hunks keeps its normal display and conceal setting.
+
+Git histories can contain millions of lines. For these buffers, native editor
+searches find hunk headers near the window. Those candidates are read and parsed;
+only hunks touching the window receive highlights. Results are cached by patch
+line number, so visiting another part of the history does not change earlier
+cache entries.
+File headers are read separately and reused between nearby hunks. Recorded
+patch line numbers account for where each small excerpt appears in the buffer.
+The full-buffer command explicitly switches to indexing every hunk.
 
 The plugin responds to changes in the editor as follows:
 
@@ -53,9 +69,10 @@ The plugin responds to changes in the editor as follows:
 | You edit the patch text. | Discards the buffer's cached results and computes highlights again for the visible hunks. |
 | You change the colorscheme. | Rebuilds the highlight styles using the new colors. |
 
-The patch index records file headers, languages, and the start and end of each
-hunk. Counts in the @@ header tell it how many old and new source lines belong
-to the block. File headers and other patch metadata stay outside that code.
+For ordinary diff buffers, the patch index records file headers, languages,
+and the start and end of each hunk. Counts in the @@ header tell it how many
+old and new source lines belong to the block. File headers and other patch
+metadata stay outside that code.
 Old and new filenames are interpreted separately; settings or an explicit
 command can override language detection.
 
@@ -223,7 +240,8 @@ Temporary syntax and changed-word ranges are used to build that list.
 | [tests/fixtures/](tests/fixtures/README.md) | Readable multi-file, whole-module, and added-module patches. The generator recreates them from self-contained source examples. |
 | [tests/fixtures/generate.py](tests/fixtures/generate.py) | Generates the checked-in patch examples with standard unified diffs. |
 | [tests/benchmark.vim](tests/benchmark.vim) | Measures loading, full-buffer highlighting, cache reuse, refresh, and cleanup in a clean editor. |
-| [tests/run_benchmark.sh](tests/run_benchmark.sh) | Chooses the editor/patch and captures benchmark output in a temporary directory. |
+| [tests/benchmark_git.vim](tests/benchmark_git.vim) | Measures visible-hunk preparation, cached updates, and scrolling in a saved Git history. |
+| [tests/run_benchmark.sh](tests/run_benchmark.sh) | Chooses the editor, input, and full-buffer or Git benchmark and captures output in a temporary directory. |
 | [tests/profile_open.vim](tests/profile_open.vim) | Profiles reopening and redrawing a saved patch in the running editor with its current configuration. |
 | [tests/profile_ui.py](tests/profile_ui.py) | Profiles a separate Neovim virtual UI, optionally with real configuration and automatic scrolling checks. Requires pynvim. |
 | [.gitignore](.gitignore) | Excludes generated Vim help tags. |
@@ -235,10 +253,11 @@ of a multiline comment or string. Word pairing is a reading aid rather than a
 semantic correspondence between statements. Binary patches and combined merge
 diffs retain ordinary diff highlighting.
 
-The plugin first reads the whole patch to find its file headers and @@ blocks.
-A longer patch makes that first step take more work. It then calculates colors
-for each visible hunk as a whole; a hunk containing thousands of lines can take
-more work even when only a few of its lines are on screen.
+For ordinary diff buffers, the plugin first reads the whole patch to find file
+headers and @@ blocks, so a longer patch makes that first step take more work.
+Git views discover hunks near the window instead. In both cases, a visible hunk
+is processed as a whole; a hunk containing thousands of lines can take more work
+even when only a few of its lines are on screen.
 
 The README contains benchmark and profiling commands for measuring that work
 with your own patches and editor configuration.

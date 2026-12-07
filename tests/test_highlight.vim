@@ -64,6 +64,8 @@ endfunction
 " buffer/register/search changes, highlight rebuilds, or interference with matches.
 function! s:FileAt(row, expected) abort
     call cursor(a:row, 2)
+    " Settle scrolling before comparing the command's display state.
+    redraw!
     let state = [getpos('.'), winsaveview(), getreg('"'), getreg('0'), getreg('/'),
                 \ v:searchforward, b:changedtick, &modified, getmatches()]
     let text = getline(1, '$')
@@ -458,6 +460,186 @@ for s:treesitter in has('nvim') ? [0, 1] : [0]
     call s:FixtureForeground('WHERE attempts < 3', 'WHERE', '+', 'rust', 'rustString', 'string')
     call s:FixtureForeground('fn enqueue_retains', 'fn', '+', 'rust', 'rustKeyword', 'keyword.function')
 endfor
+
+" Git output has its own filetype and can be readonly/nonmodifiable. Highlight
+" its hunks automatically without replacing Git syntax or changing patch bytes.
+let g:diff_patch_highlight_treesitter = 0
+let s:git_lines = ['commit 0123456789abcdef', 'Author: Example <example@example.invalid>', ''] + s:mixed
+enew!
+call setline(1, s:git_lines)
+setlocal nomodified readonly nomodifiable conceallevel=2
+let s:git_tick = b:changedtick
+let s:git_registers = [getreg('"'), getreg('0')]
+setfiletype git
+doautocmd BufWinEnter
+call assert_equal('git', &filetype)
+call assert_equal('git', &syntax)
+call assert_true(&readonly)
+call assert_false(&modifiable)
+call assert_equal(s:git_lines, getline(1, '$'))
+call assert_equal(s:git_tick, b:changedtick)
+call assert_equal(s:git_registers, [getreg('"'), getreg('0')])
+call assert_equal('#e6ffec', s:ColorAt(9, 2, 'bg'), 'Git hunk was not highlighted automatically')
+call assert_equal(synIDattr(synIDtrans(hlID('rustKeyword')), 'fg', 'gui'),
+            \ s:ColorAt(9, 2, 'fg'), 'Git hunk lost its source syntax')
+call assert_equal('', s:GroupAt(1, 1), 'Commit metadata was painted as code')
+call s:FileAt(9, 'lib.rs')
+DiffPatchHighlightDisable
+call assert_equal([], getmatches(), 'Disabling Git highlighting left matches')
+call assert_equal(2, &l:conceallevel)
+DiffPatchHighlight
+call assert_equal('#e6ffec', s:ColorAt(9, 2, 'bg'), 'Git highlighting did not re-enable')
+
+" Reloading a Git view in place must clear old hunks and preserve other matches.
+let s:git_foreign = matchadd('Search', 'NEVER_MATCH_THIS')
+setlocal modifiable
+silent %delete _
+call setline(1, ['tree 0123456789abcdef', '', 'Commit metadata only'])
+setlocal nomodified nomodifiable
+doautocmd User FugitiveObject
+sleep 10m
+call assert_false(exists('w:diff_patch_highlight'), 'Metadata-only Git view still owns highlights')
+call assert_equal(2, &l:conceallevel)
+call assert_equal([s:git_foreign], map(getmatches(), 'v:val.id'))
+setlocal modifiable
+call setline(1, s:git_lines)
+setlocal nomodified nomodifiable
+doautocmd User FugitivePager
+sleep 10m
+call assert_equal('#e6ffec', s:ColorAt(9, 2, 'bg'), 'Fugitive pager did not refresh the hunks')
+DiffPatchHighlightDisable
+call matchdelete(s:git_foreign)
+enew!
+call setline(1, ['commit 0123456789abcdef', '', 'Plain log without a patch'])
+setlocal nomodified conceallevel=2
+setfiletype git
+doautocmd BufWinEnter
+call assert_false(exists('w:diff_patch_highlight'), 'Plain Git log acquired code highlights')
+call assert_equal(2, &l:conceallevel, 'Plain Git log conceal setting changed')
+
+" A long history must not build an index/source records for its off-screen tail.
+" Jump to a distant file in another split, then revisit the beginning to verify
+" stable cache keys and independent matches across windows.
+let s:history_block = ['commit 0123456789abcdef', '',
+            \ 'diff --git a/src/middle.rs b/src/middle.rs',
+            \ '--- a/src/middle.rs', '+++ b/src/middle.rs', '@@ -1 +1 @@',
+            \ '-let old = 1;', '+let fresh = 2;']
+let s:history = repeat(s:history_block, 5000) + [
+            \ 'commit abcdef0123456789', '', 'diff --git a/src/end.rs b/src/end.rs',
+            \ '--- a/src/end.rs', '+++ b/src/end.rs', '@@ -1 +1 @@',
+            \ '-let old = 1;', '+let final = 2;']
+enew!
+call setline(1, s:history)
+setlocal nomodified
+setfiletype git
+doautocmd BufWinEnter
+call assert_equal(v:t_dict, type(b:diff_patch_highlight_cache.hunks), 'Git history used a full index')
+call assert_true(len(b:diff_patch_highlight_cache.hunks) < 10, 'Opening indexed off-screen history')
+call assert_equal('#e6ffec', s:ColorAt(8, 2, 'bg'), 'History opening missed its first hunk')
+let s:history_initial = len(b:diff_patch_highlight_cache.rendered)
+let s:history_window = win_getid()
+split
+normal! Gzb
+redraw!
+execute 'doautocmd ' . s:scroll_event
+call assert_equal('#e6ffec', s:ColorAt(line('$'), 2, 'bg'), 'Distant history hunk has no background')
+call assert_equal(synIDattr(synIDtrans(hlID('rustKeyword')), 'fg', 'gui'),
+            \ s:ColorAt(line('$'), 2, 'fg'), 'Distant history hunk has no Rust syntax')
+call s:FileAt(line('$'), 'src/end.rs')
+call assert_true(len(b:diff_patch_highlight_cache.rendered) > s:history_initial)
+call assert_true(len(b:diff_patch_highlight_cache.hunks) < 10, 'Scroll indexed the omitted history')
+call assert_true(len(getmatches(s:history_window)) > 0, 'Scrolling another split removed first-window highlights')
+let s:history_prepared = len(b:diff_patch_highlight_cache.rendered)
+close
+normal! ggzt
+redraw!
+execute 'doautocmd ' . s:scroll_event
+call assert_equal(s:history_prepared, len(b:diff_patch_highlight_cache.rendered),
+            \ 'Revisiting history rebuilt earlier hunk highlights')
+call assert_equal('#e6ffec', s:ColorAt(8, 2, 'bg'), 'Revisiting history lost its first hunk')
+call s:FileAt(8, 'src/middle.rs')
+call assert_equal(s:history, getline(1, '$'), 'Lazy history processing changed patch text')
+
+" Repeated hunks in one file must reuse its real headers, even when removed
+" or added source text resembles --- / +++ metadata.
+enew!
+call setline(1, ['diff --git a/old.unknown b/new.unknown',
+            \ '--- a/old.unknown', '+++ b/new.unknown', '@@ -1,2 +1,2 @@',
+            \ '--- code', '+++ code', ' context', '@@ -10 +10 @@', '-old', '+new'])
+setlocal nomodified
+setfiletype git
+doautocmd BufWinEnter
+call s:FileAt(10, 'old.unknown -> new.unknown')
+call assert_equal('#e6ffec', s:ColorAt(10, 1, 'bg'), 'Git excerpt shifted its patch line numbers')
+
+" Full preparation remains explicit and filename lookup works without a cache.
+call s:Open(s:mixed)
+setlocal filetype=git
+DiffPatchHighlight!
+call assert_false(b:diff_patch_highlight_cache.lazy, 'Full Git preparation still used sparse indexing')
+call assert_equal(2, len(b:diff_patch_highlight_cache.hunks))
+DiffPatchHighlightDisable
+unlet! b:diff_patch_highlight_cache
+call s:FileAt(14, 'main.py')
+call assert_false(exists('b:diff_patch_highlight_cache'), 'Filename lookup created a render cache')
+
+" Optional checks load the real Fugitive plugin and use the runner's temporary
+" history. No manual highlighting command is used to make either workflow work.
+if !empty($PATCH_HIGHLIGHT_FUGITIVE_RTP)
+    execute 'set runtimepath^=' . fnameescape($PATCH_HIGHLIGHT_FUGITIVE_RTP)
+    runtime plugin/fugitive.vim
+    execute 'edit ' . fnameescape($PATCH_HIGHLIGHT_FUGITIVE_REPO . '/main.rs')
+    G log -2
+    let s:git_started = reltime()
+    while getline(1) !~# '^commit ' && reltimefloat(reltime(s:git_started)) < 5
+        sleep 10m
+    endwhile
+    call assert_match('^commit ', getline(1), 'Fugitive log did not finish loading')
+    call assert_equal('git', &filetype)
+    call assert_equal([], getmatches(), 'Plain Fugitive log acquired code highlights')
+    normal! gg
+    execute "normal \<CR>"
+    call assert_equal('commit', get(b:, 'fugitive_type', ''), 'Enter did not open the commit')
+    call assert_equal('git', &filetype, 'Plugin replaced Fugitive commit filetype')
+    call assert_true(&readonly)
+    call assert_false(&modifiable)
+    sleep 10m
+    call assert_equal(1, b:diff_patch_highlight_generation, 'Fugitive commit rebuilt its index twice')
+    let s:git_row = search('^+    let fresh = 2;', 'nw')
+    call assert_true(s:git_row > 0, 'Commit view has no expected Rust addition')
+    execute 'normal! ' . max([1, s:git_row]) . 'Gzt'
+    redraw!
+    execute 'doautocmd ' . s:scroll_event
+    call assert_equal('#e6ffec', s:ColorAt(s:git_row, 6, 'bg'), 'Fugitive commit lacks diff background')
+    call assert_equal(synIDattr(synIDtrans(hlID('rustKeyword')), 'fg', 'gui'),
+                \ s:ColorAt(s:git_row, 6, 'fg'), 'Fugitive commit lacks Rust syntax')
+    call s:FileAt(s:git_row, 'main.rs')
+
+    G log -p -2
+    let s:git_started = reltime()
+    while search('^+    let old = 1;', 'nw') == 0 && reltimefloat(reltime(s:git_started)) < 5
+        sleep 10m
+    endwhile
+    call assert_equal('git', &filetype, 'Plugin replaced Fugitive log -p filetype')
+    for s:git_text in ['fresh = 2;', 'old = 1;']
+        let s:git_row = search('^+    let ' . s:git_text, 'nw')
+        call assert_true(s:git_row > 0, 'Log -p is missing a commit hunk')
+        execute 'normal! ' . max([1, s:git_row]) . 'Gzt'
+        redraw!
+        execute 'doautocmd ' . s:scroll_event
+        call assert_equal('#e6ffec', s:ColorAt(s:git_row, 6, 'bg'), 'Log -p hunk lacks diff background')
+        call assert_equal(synIDattr(synIDtrans(hlID('rustKeyword')), 'fg', 'gui'),
+                    \ s:ColorAt(s:git_row, 6, 'fg'), 'Log -p hunk lacks Rust syntax')
+        call s:FileAt(s:git_row, 'main.rs')
+    endfor
+    sleep 10m
+    call assert_equal(1, b:diff_patch_highlight_generation, 'Fugitive log -p rebuilt its index twice')
+    " Fugitive's Enter mapping must still navigate from a hunk to its source.
+    execute "normal \<CR>"
+    call assert_equal('rust', &filetype, 'Fugitive source navigation was broken')
+    call assert_equal([], filter(getmatches(), 'v:val.group =~# "^DiffPatchSyntax_"'),
+                \ 'Git highlights leaked into the source buffer')
+endif
 
 if !empty(v:errors)
     call writefile(v:errors, $PATCH_HIGHLIGHT_TEST_ERRORS)

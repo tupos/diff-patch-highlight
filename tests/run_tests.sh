@@ -6,6 +6,35 @@ plugin_root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 if (( $# == 0 )); then
     set -- vim nvim
 fi
+# Optional end-to-end Fugitive checks use an isolated two-commit history.
+if [[ -n "${PATCH_HIGHLIGHT_FUGITIVE_RTP:-}" ]]; then
+    if [[ ! -r "$PATCH_HIGHLIGHT_FUGITIVE_RTP/plugin/fugitive.vim" ]]; then
+        echo 'PATCH_HIGHLIGHT_FUGITIVE_RTP must point to a Fugitive installation.' >&2
+        exit 1
+    fi
+    fugitive_fixture=$(mktemp -d /tmp/diff-patch-highlight-fugitive.XXXXXX)
+    trap 'rm -rf -- "$fugitive_fixture"' EXIT
+    export PATCH_HIGHLIGHT_FUGITIVE_REPO="$fugitive_fixture"
+    git init -q "$fugitive_fixture"
+    cat > "$fugitive_fixture/main.rs" <<'EOF'
+fn main() {
+    let old = 1;
+    println!("{old}");
+}
+EOF
+    git -C "$fugitive_fixture" add -- main.rs
+    git -C "$fugitive_fixture" -c user.name='Test Author' -c user.email=test@example.invalid \
+        -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -qm 'Initial Rust module'
+    cat > "$fugitive_fixture/main.rs" <<'EOF'
+fn main() {
+    let fresh = 2;
+    println!("{fresh}");
+}
+EOF
+    git -C "$fugitive_fixture" add -- main.rs
+    git -C "$fugitive_fixture" -c user.name='Test Author' -c user.email=test@example.invalid \
+        -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -qm 'Update Rust value'
+fi
 ran=0
 for editor in "$@"; do
     if ! command -v "$editor" >/dev/null 2>&1; then
