@@ -171,6 +171,16 @@ call s:FileAt(4, '"new file.custom"')
 let g:diff_patch_highlight_filetypes = {'custom': 'python'}
 DiffPatchHighlight
 call assert_equal('vim', b:diff_patch_highlight_backends.python)
+call s:Open(['--- a/example.mjs', '+++ b/example.mjs', '@@ -1 +1 @@',
+            \ '-const value = 1;', '+const value = 2;'])
+call assert_equal('vim', b:diff_patch_highlight_backends.javascript)
+call s:Open(['--- a/example.cjs', '+++ b/example.mts', '@@ -1 +1 @@',
+            \ '-const value = 1;', '+const value: number = 2;'])
+call assert_equal('vim', b:diff_patch_highlight_backends.javascript)
+call assert_equal('vim', b:diff_patch_highlight_backends.typescript)
+call s:Open(['--- a/example.cts', '+++ b/example.cts', '@@ -1 +1 @@',
+            \ '-const value: number = 1;', '+const value: number = 2;'])
+call assert_equal('vim', b:diff_patch_highlight_backends.typescript)
 call s:Open(['--- a/gone.rs', '+++ /dev/null', '@@ -1 +0,0 @@', '-let gone = 1;'])
 call assert_equal('#ffebe9', s:ColorAt(4, 1, 'bg'))
 call s:FileAt(4, 'gone.rs')
